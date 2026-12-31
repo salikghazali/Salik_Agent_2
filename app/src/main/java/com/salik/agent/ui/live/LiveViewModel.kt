@@ -74,6 +74,13 @@ class LiveViewModel(
         liveClient.toggleScreenSharing()
     }
 
+    fun startMediaProjectionShare(resultCode: Int, data: android.content.Intent) {
+        val started = LiveVoiceService.startProjection(appContext, resultCode, data)
+        if (!started) {
+            liveClient.startMediaProjectionShare(resultCode, data)
+        }
+    }
+
     fun setAudioRoute(route: AudioRouteMode) {
         liveClient.setAudioRoute(route)
         viewModelScope.launch { settingsRepository.setDefaultAudioRoute(route.name) }

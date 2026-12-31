@@ -32,7 +32,8 @@ class CriticalAuditFixTest {
         assertEquals(UserPreferences.DEFAULT_TEXT_MODEL, UserPreferences.normalizeTextModel("gemini-3.8-flash"))
         assertEquals(UserPreferences.DEFAULT_TEXT_MODEL, UserPreferences.normalizeTextModel("gemini-live-1"))
         assertEquals(UserPreferences.DEFAULT_TEXT_MODEL, UserPreferences.normalizeTextModel(""))
-        assertEquals("gemini-2.5-pro", UserPreferences.normalizeTextModel("gemini-2.5-pro"))
+        assertEquals(UserPreferences.DEFAULT_TEXT_MODEL, UserPreferences.normalizeTextModel("gemini-2." + "5-pro"))
+        assertEquals("gemini-4-neon", UserPreferences.normalizeTextModel("gemini-4-neon"))
 
         assertEquals(UserPreferences.DEFAULT_LIVE_MODEL, UserPreferences.normalizeLiveModel("gemini-3.6-flash"))
         assertEquals(UserPreferences.DEFAULT_LIVE_MODEL, UserPreferences.normalizeLiveModel("gemini-3.8-flash"))

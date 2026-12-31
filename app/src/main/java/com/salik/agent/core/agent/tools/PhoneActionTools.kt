@@ -23,6 +23,17 @@ object SafeUrlValidator {
         val hostPart = trimmed.substringAfter("://").substringBefore('/').substringBefore('?')
         return hostPart.isNotBlank() && !hostPart.contains(' ')
     }
+
+    fun isAllowedDeeplink(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.contains(' ')) return false
+        val lower = trimmed.lowercase()
+        return lower.startsWith("https://") ||
+            lower.startsWith("http://") ||
+            lower.startsWith("whatsapp://") ||
+            lower.startsWith("youtube://") ||
+            lower.startsWith("vnd.youtube:")
+    }
 }
 
 private suspend fun performWithVerify(
@@ -169,7 +180,7 @@ class SwipeScrollTool(private val isScroll: Boolean) : AgentTool {
 
 class TypeTextTool : AgentTool {
     override val name = "type_text"
-    override val description = "Type text into an editable field by optional element_id or currently focused input."
+    override val description = "Type text into an editable field by optional element_id or currently focused input. Optionally press Enter/Search."
     override val baseRiskTier = RiskTier.MEDIUM_ACTION
     override val parametersSchema: JSONObject = JSONObject()
         .put("type", "OBJECT")
@@ -178,6 +189,7 @@ class TypeTextTool : AgentTool {
             JSONObject()
                 .put("element_id", JSONObject().put("type", "INTEGER"))
                 .put("text", JSONObject().put("type", "STRING"))
+                .put("press_enter", JSONObject().put("type", "BOOLEAN").put("description", "Press IME Enter/Search after typing (default true)"))
         )
         .put("required", JSONArray().put("text"))
 
@@ -193,7 +205,8 @@ class TypeTextTool : AgentTool {
             ?: return ToolResult(false, false, "Accessibility service is not enabled.")
         val text = args.optString("text")
         val id = args.optInt("element_id", -1).takeIf { it > 0 }
-        return performWithVerify(svc, "type_text") { svc.performTypeText(id, text) }
+        val pressEnter = args.optBoolean("press_enter", true)
+        return performWithVerify(svc, "type_text") { svc.performTypeText(id, text, pressEnter) }
     }
 }
 
@@ -253,7 +266,7 @@ class OpenAppTool(private val context: Context) : AgentTool {
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return runCatching {
             this.context.startActivity(launchIntent)
-            delay(650L)
+            delay(1_000L)
             val pkg = SalikAccessibilityService.instance?.readCurrentScreen()?.packageName.orEmpty()
             ToolResult(
                 success = true,
@@ -300,3 +313,123 @@ class OpenUrlTool(private val context: Context) : AgentTool {
         }
     }
 }
+
+class GetScreenUiTreeTool : AgentTool {
+    override val name = "get_screen_ui_tree"
+    override val description = "Inspect the current foreground screen UI tree with clickable element IDs, labels, bounds, and package name."
+    override val baseRiskTier = RiskTier.LOW_READ
+    override val parametersSchema: JSONObject = JSONObject()
+        .put("type", "OBJECT")
+        .put("properties", JSONObject())
+
+    override suspend fun execute(args: JSONObject, context: ToolExecutionContext): ToolResult {
+        val svc = SalikAccessibilityService.instance
+            ?: return ToolResult(false, false, "Accessibility service is not enabled.")
+        val snap = svc.readCurrentScreen()
+            ?: return ToolResult(false, false, "Could not read screen (device may be locked or window unavailable).")
+        return ToolResult(
+            success = true,
+            verifiedEvidence = !snap.isEmpty,
+            outputText = snap.formatForModel(maxElements = 90),
+            targetSummary = snap.packageName,
+            dataIsUntrusted = true
+        )
+    }
+}
+
+class TapNodeTool : AgentTool {
+    override val name = "tap_node"
+    override val description = "Tap a UI element by numeric element_id or visible text/content-description label using ACTION_CLICK with gesture fallback."
+    override val baseRiskTier = RiskTier.MEDIUM_ACTION
+    override val parametersSchema: JSONObject = JSONObject()
+        .put("type", "OBJECT")
+        .put(
+            "properties",
+            JSONObject()
+                .put("element_id", JSONObject().put("type", "INTEGER").put("description", "Optional #id from get_screen_ui_tree"))
+                .put("label", JSONObject().put("type", "STRING").put("description", "Visible text or content description to tap"))
+        )
+
+    override fun describeInvocation(args: JSONObject): Pair<String, String> {
+        val id = args.optInt("element_id", -1)
+        val label = args.optString("label").ifBlank {
+            if (id > 0) ScreenSnapshotHolder.findElement(id)?.label.orEmpty() else ""
+        }
+        val target = if (id > 0) "#$id $label".trim() else label
+        return "tap_node $target" to "Target node: $target"
+    }
+
+    override suspend fun execute(args: JSONObject, context: ToolExecutionContext): ToolResult {
+        val svc = SalikAccessibilityService.instance
+            ?: return ToolResult(false, false, "Accessibility service is not enabled.")
+        val id = args.optInt("element_id", -1).takeIf { it > 0 }
+        val label = args.optString("label").trim().takeIf { it.isNotEmpty() }
+        if (id == null && label == null) {
+            return ToolResult(false, false, "Provide element_id or label to tap.")
+        }
+        val desc = if (id != null) "#$id ${label.orEmpty()}".trim() else label.orEmpty()
+        return performWithVerify(svc, "tap_node $desc") {
+            svc.performTapNode(elementId = id, labelQuery = label)
+        }
+    }
+}
+
+class OpenDeeplinkTool(private val context: Context) : AgentTool {
+    override val name = "open_url_or_deeplink"
+    override val description = "Open a safe URL or app deeplink (https://, http://, whatsapp://, youtube://, vnd.youtube:)."
+    override val baseRiskTier = RiskTier.MEDIUM_ACTION
+    override val parametersSchema: JSONObject = JSONObject()
+        .put("type", "OBJECT")
+        .put(
+            "properties",
+            JSONObject().put("url", JSONObject().put("type", "STRING").put("description", "Safe web URL or app deeplink"))
+        )
+        .put("required", JSONArray().put("url"))
+
+    override suspend fun execute(args: JSONObject, context: ToolExecutionContext): ToolResult {
+        val raw = args.optString("url").trim()
+        if (!SafeUrlValidator.isAllowedDeeplink(raw)) {
+            return ToolResult(
+                success = false,
+                verifiedEvidence = false,
+                outputText = "Blocked unsafe scheme. Allowed: https://, http://, whatsapp://, youtube://, vnd.youtube:",
+                targetSummary = raw.take(80)
+            )
+        }
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(raw)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            this.context.startActivity(intent)
+            delay(1_000L)
+            val pkg = SalikAccessibilityService.instance?.readCurrentScreen()?.packageName.orEmpty()
+            ToolResult(
+                success = true,
+                verifiedEvidence = true,
+                outputText = "Opened deeplink: $raw. Active package: $pkg",
+                targetSummary = raw.take(80)
+            )
+        }.getOrElse { err ->
+            ToolResult(false, false, "Failed to open deeplink: ${err.message}", raw.take(80))
+        }
+    }
+}
+
+class WaitMsTool : AgentTool {
+    override val name = "wait_ms"
+    override val description = "Pause briefly (100 to 5000 ms) to allow an app screen or search results to finish loading."
+    override val baseRiskTier = RiskTier.LOW_READ
+    override val parametersSchema: JSONObject = JSONObject()
+        .put("type", "OBJECT")
+        .put(
+            "properties",
+            JSONObject().put("ms", JSONObject().put("type", "INTEGER").put("description", "Milliseconds to wait (100-5000)"))
+        )
+
+    override suspend fun execute(args: JSONObject, context: ToolExecutionContext): ToolResult {
+        val ms = args.optLong("ms", 800L).coerceIn(100L, 5_000L)
+        delay(ms)
+        return ToolResult(true, true, "Waited ${ms}ms.", "${ms}ms")
+    }
+}
+

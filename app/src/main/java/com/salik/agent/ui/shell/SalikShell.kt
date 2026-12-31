@@ -155,7 +155,8 @@ fun SalikShell(
                                 policyEngine = appGraph.policyEngine,
                                 modelGateway = appGraph.modelGateway,
                                 appContext = appGraph.app,
-                                autonomousRunner = appGraph.autonomousRunner
+                                autonomousRunner = appGraph.autonomousRunner,
+                                memoryRepository = appGraph.memoryRepository
                             )
                         )
                         ChatScreen(
@@ -256,7 +257,11 @@ fun SalikShell(
                         )
                         SettingsScreen(
                             viewModel = vm,
-                            onOpenServices = { navController.navigate(SalikDestination.SERVICES.route) }
+                            onOpenServices = { navController.navigate(SalikDestination.SERVICES.route) },
+                            onRunWorkflow = { prompt ->
+                                pendingChatPrompt = prompt
+                                navigateTo(SalikDestination.CHAT)
+                            }
                         )
                     }
                     composable(SalikDestination.TOOLS.route) {

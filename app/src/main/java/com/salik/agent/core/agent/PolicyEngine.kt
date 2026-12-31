@@ -67,9 +67,14 @@ class PolicyEngine {
         "بھیجیں", "حذف", "خریدیں", "ادائیگی", "انسٹال"
     )
 
+    private val financialTypeKeywords = listOf(
+        "buy", "purchase", "pay", "transfer", "checkout", "confirm order",
+        "خریدیں", "ادائیگی"
+    )
+
     private val actionToolsSubjectToSensitiveCheck = setOf(
-        "tap", "long_press", "swipe", "scroll", "type_text",
-        "open_url", "send_message", "delete_item", "install_app"
+        "tap", "tap_node", "long_press", "swipe", "scroll", "type_text",
+        "open_url", "open_url_or_deeplink", "send_message", "delete_item", "install_app"
     )
 
     fun evaluate(
@@ -111,10 +116,20 @@ class PolicyEngine {
             )
         }
 
-        // 4. Escalate tap/type_text if args or targeted label indicate irreversible/financial actions
-        if (tool.name == "tap" || tool.name == "long_press" || tool.name == "type_text") {
-            val combined = "${args.optString("label")} ${args.optString("text")} $targetSummary".lowercase()
+        // 4. Escalate tap/tap_node/long_press if target label indicates irreversible/financial action;
+        //    keep benign typing (e.g. YouTube search or WhatsApp drafts containing 'send') smooth while gating financial words.
+        if (tool.name == "tap" || tool.name == "tap_node" || tool.name == "long_press") {
+            val combined = "${args.optString("label")} $targetSummary".lowercase()
             if (highRiskKeywords.any { combined.contains(it) }) {
+                return PolicyDecision.RequireApproval(
+                    tier = RiskTier.HIGH_APPROVAL,
+                    targetSummary = targetSummary,
+                    exactContent = exactContent
+                )
+            }
+        } else if (tool.name == "type_text") {
+            val typed = args.optString("text").lowercase()
+            if (financialTypeKeywords.any { Regex("\\b${Regex.escape(it)}\\b").containsMatchIn(typed) }) {
                 return PolicyDecision.RequireApproval(
                     tier = RiskTier.HIGH_APPROVAL,
                     targetSummary = targetSummary,

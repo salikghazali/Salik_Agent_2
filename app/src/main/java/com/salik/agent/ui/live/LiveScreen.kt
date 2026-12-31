@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -158,6 +159,32 @@ fun LiveScreen(
         hasMicPermission = micGranted
         if (micGranted && state.hasActiveGeminiKey) {
             viewModel.startLive()
+        }
+    }
+
+    val screenCaptureLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            viewModel.startMediaProjectionShare(result.resultCode, data)
+        } else {
+            // Fall back cleanly to Accessibility screenshot stream if enabled
+            viewModel.toggleScreenSharing()
+        }
+    }
+
+    fun launchScreenShare() {
+        if (session.screenSharing) {
+            viewModel.toggleScreenSharing()
+            return
+        }
+        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+        if (mgr != null) {
+            runCatching { screenCaptureLauncher.launch(mgr.createScreenCaptureIntent()) }
+                .onFailure { viewModel.toggleScreenSharing() }
+        } else {
+            viewModel.toggleScreenSharing()
         }
     }
 
@@ -338,7 +365,7 @@ fun LiveScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             LtrMonoText(
-                                text = "${state.liveModel} · $timeoutLabel",
+                                text = "${if (isActive) session.activeModelId else state.liveModel} · $timeoutLabel",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -378,11 +405,60 @@ fun LiveScreen(
                         )
                     }
                     session.statusError?.let { err ->
-                        Text(
-                            text = err,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("live_error_banner")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = buildString {
+                                        if (session.lastCloseCode != null) append("Code ${session.lastCloseCode} · ")
+                                        append(err)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                if (!isActive) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                if (hasMicPermission) viewModel.startLive()
+                                                else requestMicOrOpenSettings()
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("live_retry_button")
+                                        ) {
+                                            Text("Retry", maxLines = 1, softWrap = false)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (hasMicPermission) showHandsFreeFallback = true
+                                                else requestMicOrOpenSettings()
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("live_error_fallback_button")
+                                        ) {
+                                            Text("Voice Fallback", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     // Live Salik Pod + reactive frequency waveform directly below
@@ -611,11 +687,14 @@ fun LiveScreen(
                     ) {
                         FilterChip(
                             selected = session.screenSharing,
-                            onClick = viewModel::toggleScreenSharing,
+                            onClick = { launchScreenShare() },
                             enabled = isActive,
                             label = {
+                                val srcSuffix = if (session.screenSharing && session.screenVisionSource.isNotBlank()) {
+                                    " (${session.screenVisionSource})"
+                                } else ""
                                 Text(
-                                    text = if (session.screenSharing) strings.liveScreenShareOn else strings.liveScreenShareOff,
+                                    text = (if (session.screenSharing) strings.liveScreenShareOn else strings.liveScreenShareOff) + srcSuffix,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis

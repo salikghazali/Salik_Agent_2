@@ -66,6 +66,10 @@ sealed interface ParsedPhoneIntent {
         val requireApproval: Boolean = true
     ) : ParsedPhoneIntent
 
+    data class PlayYouTubeVideo(
+        val query: String
+    ) : ParsedPhoneIntent
+
     data class OpenAppAndSearch(
         val appName: String,
         val query: String
@@ -85,6 +89,7 @@ interface PhoneAutomationDriver {
     fun isAccessibilityReady(): Boolean
     fun isAppInstalled(packageName: String): Boolean
     suspend fun launchApp(packageName: String): Boolean
+    suspend fun openDeeplink(url: String): Boolean = false
     suspend fun readSnapshot(): ScreenSnapshot?
     suspend fun tapElement(element: ScreenElement): Boolean
     suspend fun typeText(element: ScreenElement?, text: String): Boolean
@@ -115,21 +120,30 @@ class AccessibilityPhoneDriver(
         }.getOrDefault(false)
     }
 
+    override suspend fun openDeeplink(url: String): Boolean {
+        val intent = android.content.Intent(
+            android.content.Intent.ACTION_VIEW,
+            android.net.Uri.parse(url)
+        ).apply {
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
     override suspend fun readSnapshot(): ScreenSnapshot? =
         SalikAccessibilityService.instance?.readCurrentScreen()
 
     override suspend fun tapElement(element: ScreenElement): Boolean {
         val svc = SalikAccessibilityService.instance ?: return false
-        return svc.performTap(
-            element.bounds.centerX().toFloat(),
-            element.bounds.centerY().toFloat(),
-            durationMs = 80L
-        )
+        return svc.performTapNode(elementId = element.id, labelQuery = element.label)
     }
 
     override suspend fun typeText(element: ScreenElement?, text: String): Boolean {
         val svc = SalikAccessibilityService.instance ?: return false
-        return svc.performTypeText(element?.id, text)
+        return svc.performTypeText(element?.id, text, pressEnter = true)
     }
 
     override suspend fun pressBack(): Boolean {
@@ -193,6 +207,13 @@ class AutonomousPhoneTaskRunner(
                         recipient = parsed.recipient,
                         message = parsed.message,
                         approvedForSend = approvedForSend || !parsed.requireApproval,
+                        onStepProgress = onStepProgress
+                    )
+                }
+                is ParsedPhoneIntent.PlayYouTubeVideo -> {
+                    executeYouTubeWorkflow(
+                        query = parsed.query,
+                        rawGoal = trimmed,
                         onStepProgress = onStepProgress
                     )
                 }
@@ -463,6 +484,108 @@ class AutonomousPhoneTaskRunner(
         }
     }
 
+    suspend fun executeYouTubeWorkflow(
+        query: String,
+        rawGoal: String = query,
+        onStepProgress: (AutonomousStepLog) -> Unit = {}
+    ): AutonomousRunState {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) {
+            recordStep(localizeStep("Validate", "درخواست چیک کریں", "अनुरोध जाँचें", rawGoal), StepStatus.FAILED, "Search query is empty.", onStepProgress)
+            return finish(StepStatus.FAILED, "Please tell me what video or topic to play on YouTube.")
+        }
+
+        val encoded = runCatching { java.net.URLEncoder.encode(cleanQuery, "UTF-8") }.getOrDefault(cleanQuery.replace(" ", "+"))
+        val searchUrl = "https://www.youtube.com/results?search_query=$encoded"
+
+        checkCancelled()
+        val openedLink = driver.openDeeplink(searchUrl)
+        if (!openedLink) {
+            // Fallback: open YouTube app directly
+            val launched = driver.launchApp(YOUTUBE_PKG)
+            if (!launched) {
+                recordStep(localizeStep("Open YouTube", "یوٹیوب کھولیں", "यूट्यूब खोलें", rawGoal), StepStatus.FAILED, "Could not launch YouTube.", onStepProgress)
+                return finish(StepStatus.FAILED, "Could not open YouTube on this device.")
+            }
+            recordStep(localizeStep("Open YouTube", "یوٹیوب کھولیں", "यूट्यूब खोलें", rawGoal), StepStatus.DISPATCHED, "Opened YouTube app.", onStepProgress)
+        } else {
+            recordStep(
+                localizeStep("Open YouTube Search", "یوٹیوب سرچ کھولیں", "यूट्यूब खोज खोलें", rawGoal),
+                StepStatus.DISPATCHED,
+                "Searching YouTube for '$cleanQuery'.",
+                onStepProgress
+            )
+        }
+
+        if (!driver.isAccessibilityReady()) {
+            return finish(
+                StepStatus.PARTIAL,
+                "Opened YouTube search for '$cleanQuery'. Enable Accessibility Service to automatically tap and play the top video."
+            )
+        }
+
+        driver.waitMs(1_000L)
+        checkCancelled()
+        var snap = waitForSnapshotCondition(timeoutMs = 3_500L) {
+            it.packageName.contains("youtube", ignoreCase = true) || it.elements.isNotEmpty()
+        } ?: driver.readSnapshot()
+
+        // If we opened YouTube home rather than search results, search via UI
+        if (!openedLink && snap != null) {
+            val searchBtn = findSearchControl(snap)
+            if (searchBtn != null) {
+                driver.tapElement(searchBtn)
+                recordStep(localizeStep("Tap Search", "سرچ بٹن دبائیں", "खोज बटन दबाएँ", rawGoal), StepStatus.DISPATCHED, "Opened YouTube search box.", onStepProgress)
+                driver.waitMs(400L)
+                snap = driver.readSnapshot() ?: snap
+            }
+            val input = snap.elements.firstOrNull { it.editable }
+            if (input != null && driver.typeText(input, cleanQuery)) {
+                recordStep(localizeStep("Type Query", "سرچ لکھیں", "खोज लिखें", rawGoal), StepStatus.OBSERVED, "Typed '$cleanQuery'.", onStepProgress)
+                driver.waitMs(1_000L)
+                snap = driver.readSnapshot() ?: snap
+            }
+        }
+
+        if (snap == null || snap.elements.isEmpty()) {
+            recordStep(localizeStep("Observe Results", "نتائج دیکھیں", "परिणाम देखें", rawGoal), StepStatus.PARTIAL, "YouTube screen not yet readable.", onStepProgress)
+            return finish(StepStatus.PARTIAL, "Opened YouTube search for '$cleanQuery', waiting for results to load.")
+        }
+
+        recordStep(localizeStep("Observe Results", "نتائج دیکھیں", "परिणाम देखें", rawGoal), StepStatus.OBSERVED, "Found ${snap.elements.size} UI nodes on screen.", onStepProgress)
+
+        val queryTokens = cleanQuery.lowercase(Locale.ROOT).split(Regex("\\s+")).filter { it.length >= 3 }
+        val videoCandidate = snap.elements.firstOrNull { el ->
+            el.clickable && !el.editable && !isSearchControlLabel(el.label) &&
+                el.label.length > 10 &&
+                (queryTokens.isEmpty() || queryTokens.any { token -> el.label.contains(token, ignoreCase = true) })
+        } ?: snap.elements.firstOrNull { el ->
+            el.clickable && !el.editable && !isSearchControlLabel(el.label) && el.label.length > 18
+        }
+
+        if (videoCandidate == null) {
+            recordStep(localizeStep("Play Video", "ویڈیو چلائیں", "वीडियो चलाएँ", rawGoal), StepStatus.PARTIAL, "Could not locate matching video card.", onStepProgress)
+            return finish(StepStatus.PARTIAL, "YouTube results are open for '$cleanQuery'. Tap the video you want to play.")
+        }
+
+        checkCancelled()
+        val tapped = driver.tapElement(videoCandidate)
+        if (!tapped) {
+            recordStep(localizeStep("Play Video", "ویڈیو چلائیں", "वीडियो चलाएँ", rawGoal), StepStatus.FAILED, "Tap gesture was rejected.", onStepProgress)
+            return finish(StepStatus.PARTIAL, "Found '${videoCandidate.label}', but could not tap it.")
+        }
+        recordStep(localizeStep("Play Video", "ویڈیو چلائیں", "वीडियो चलाएँ", rawGoal), StepStatus.VERIFIED, "Tapped '${videoCandidate.label.take(60)}'.", onStepProgress)
+        return finish(StepStatus.VERIFIED, "Playing on YouTube: '${videoCandidate.label.take(80)}'.")
+    }
+
+    private fun localizeStep(en: String, ur: String, hi: String, goalHint: String): String {
+        return when {
+            goalHint.any { it in '\u0600'..'\u06FF' } -> ur
+            goalHint.any { it in '\u0900'..'\u097F' } -> hi
+            else -> en
+        }
+    }
+
     private suspend fun executeOpenAndSearchWorkflow(
         appName: String,
         query: String,
@@ -583,9 +706,10 @@ class AutonomousPhoneTaskRunner(
         }
 
     companion object {
-        const val DEFAULT_MAX_STEPS = 12
+        const val DEFAULT_MAX_STEPS = 15
         const val WHATSAPP_PKG = "com.whatsapp"
         const val WHATSAPP_BUSINESS_PKG = "com.whatsapp.w4b"
+        const val YOUTUBE_PKG = "com.google.android.youtube"
 
         fun resolveKnownPackage(raw: String): String? = when (raw.trim().lowercase(Locale.ROOT)) {
             "whatsapp", "what", "wa", "whats app", "واٹس ایپ", "व्हाट्सएप" -> WHATSAPP_PKG
@@ -626,6 +750,20 @@ object PhoneIntentParser {
         if (hasWa && hasSend) {
             extractWhatsAppArgs(raw)?.let { (recipient, msg) ->
                 return ParsedPhoneIntent.SendWhatsAppMessage(recipient = recipient, message = msg)
+            }
+        }
+
+        // YouTube play commands (EN / Roman Urdu / Urdu / Hindi)
+        // Explicit "open youtube and search ..." continues routing to OpenAppAndSearch below.
+        val hasYoutube = lower.contains("youtube") || lower.contains("yt ") ||
+            lower.contains("یوٹیوب") || lower.contains("यूट्यूब")
+        val hasPlayIntent = lower.contains("play") || lower.contains("chalao") ||
+            lower.contains("chala") || lower.contains("sunao") || lower.contains("lagao") ||
+            lower.contains("چلا") || lower.contains("سناؤ") || lower.contains("لگاؤ") ||
+            lower.contains("चला") || lower.contains("बजा")
+        if (hasYoutube && hasPlayIntent) {
+            extractYouTubeQuery(raw)?.let { q ->
+                return ParsedPhoneIntent.PlayYouTubeVideo(query = q)
             }
         }
 
@@ -695,5 +833,16 @@ object PhoneIntentParser {
         }
 
         return null
+    }
+
+    private fun extractYouTubeQuery(raw: String): String? {
+        val cleaned = raw
+            .replace(Regex("(?i)\\b(open|kholo|khol|and|aur|on|pe|par|per|me|mein|youtube|yt|play|chalao|chala|karo|kar|do|search|dhoondo|video|sunao|lagao)\\b"), " ")
+            .replace(Regex("(یوٹیوب|کھولو|اور|پر|میں|چلاؤ|چلائیں|سناؤ|لگاؤ|تلاش|کرو)"), " ")
+            .replace(Regex("(यूट्यूब|खोलो|और|पर|में|चलाओ|चलाएँ|बजाओ|खोजो|करो)"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trim('"', '\'', '.', '!', '?')
+        return cleaned.takeIf { it.length >= 2 }
     }
 }

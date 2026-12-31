@@ -8,17 +8,26 @@ import com.salik.agent.core.agent.ToolExecutionContext
 import com.salik.agent.core.agent.ToolRegistry
 import com.salik.agent.core.agent.tools.DelegateToAgentTool
 import com.salik.agent.core.agent.tools.DeviceStatusTool
+import com.salik.agent.core.agent.tools.ExtractFileTextTool
+import com.salik.agent.core.agent.tools.GeneratePdfTool
+import com.salik.agent.core.agent.tools.GetScreenUiTreeTool
 import com.salik.agent.core.agent.tools.GlobalNavTool
+import com.salik.agent.core.agent.tools.InspectZipTool
 import com.salik.agent.core.agent.tools.ListApprovedMemoryTool
 import com.salik.agent.core.agent.tools.OpenAppTool
+import com.salik.agent.core.agent.tools.OpenDeeplinkTool
 import com.salik.agent.core.agent.tools.OpenUrlTool
 import com.salik.agent.core.agent.tools.ProposeMemoryFactTool
 import com.salik.agent.core.agent.tools.ReadScreenTool
+import com.salik.agent.core.agent.tools.SaveMemoryTool
+import com.salik.agent.core.agent.tools.SearchMemoryTool
 import com.salik.agent.core.agent.tools.SwipeScrollTool
 import com.salik.agent.core.agent.tools.TakeScreenshotTool
+import com.salik.agent.core.agent.tools.TapNodeTool
 import com.salik.agent.core.agent.tools.TapTool
 import com.salik.agent.core.agent.tools.TypeTextTool
 import com.salik.agent.core.agent.tools.WaitForElementTool
+import com.salik.agent.core.agent.tools.WaitMsTool
 import com.salik.agent.core.agent.tools.WebFetchTool
 import com.salik.agent.core.agent.tools.WebSearchTool
 import com.salik.agent.core.crypto.AndroidKeystoreCipherEngine
@@ -79,6 +88,10 @@ class AppGraph(val app: Application) {
     val chatRepository: ChatRepository = ChatRepository(database.chatDao())
     val agentRepository: AgentRepository = AgentRepository(database.agentDao())
     val workspaceRepository: WorkspaceRepository = WorkspaceRepository(database.workspaceDao())
+    val memoryRepository: com.salik.agent.data.local.db.MemoryRepository =
+        com.salik.agent.data.local.db.MemoryRepository(database.workspaceDao())
+    val workflowMacroRepository: com.salik.agent.data.local.db.WorkflowMacroRepository =
+        com.salik.agent.data.local.db.WorkflowMacroRepository(database.workspaceDao())
 
     val cooldownTracker: KeyCooldownTracker = KeyCooldownTracker()
 
@@ -115,10 +128,13 @@ class AppGraph(val app: Application) {
                 com.salik.agent.core.agent.tools.ShareTextTool(app),
                 com.salik.agent.core.agent.tools.OpenDeviceSettingsTool(app),
                 ReadScreenTool(),
+                GetScreenUiTreeTool(),
                 TakeScreenshotTool(),
                 WaitForElementTool(),
+                WaitMsTool(),
                 TapTool(longPress = false),
                 TapTool(longPress = true),
+                TapNodeTool(),
                 SwipeScrollTool(isScroll = true),
                 SwipeScrollTool(isScroll = false),
                 TypeTextTool(),
@@ -128,8 +144,14 @@ class AppGraph(val app: Application) {
                 GlobalNavTool.notifications(),
                 OpenAppTool(app),
                 OpenUrlTool(app),
+                OpenDeeplinkTool(app),
+                InspectZipTool(app),
+                ExtractFileTextTool(app),
+                GeneratePdfTool(app),
                 ListApprovedMemoryTool(workspaceRepository),
                 ProposeMemoryFactTool(workspaceRepository),
+                SaveMemoryTool(memoryRepository),
+                SearchMemoryTool(memoryRepository),
                 DelegateToAgentTool(workspaceRepository) { agentRuntime },
                 WebFetchTool(),
                 WebSearchTool()
@@ -145,7 +167,15 @@ class AppGraph(val app: Application) {
         cooldownTracker = cooldownTracker
     )
 
-    val assistantBubble: FloatingAssistantBubble = FloatingAssistantBubble(context = app)
+    val assistantBubble: FloatingAssistantBubble = FloatingAssistantBubble(
+        context = app,
+        onToggleMute = { if (::liveClient.isInitialized) liveClient.toggleMute() },
+        onToggleScreenVision = { if (::liveClient.isInitialized) liveClient.toggleScreenSharing() },
+        onStopLive = {
+            if (::liveClient.isInitialized) liveClient.stopSession()
+            com.salik.agent.service.live.LiveVoiceService.stop(app)
+        }
+    )
 
     val autonomousRunner: com.salik.agent.core.agent.AutonomousPhoneTaskRunner =
         com.salik.agent.core.agent.AutonomousPhoneTaskRunner(
@@ -183,17 +213,23 @@ class AppGraph(val app: Application) {
         )
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             keyVaultRepository.seedBuildConfigGeminiKeyIfNeeded(BuildConfig.GEMINI_API_KEY)
+            runCatching { workflowMacroRepository.ensureStarterMacrosSeeded() }
         }
     }
 
-    val liveClient: GeminiLiveClient = GeminiLiveClient(
-        context = app,
-        keyVaultRepository = keyVaultRepository,
-        settingsRepository = settingsRepository,
-        liveSessionStore = liveSessionStore,
-        toolRegistry = toolRegistry,
-        agentRuntime = agentRuntime
-    )
+    lateinit var liveClient: GeminiLiveClient
+        private set
+
+    init {
+        liveClient = GeminiLiveClient(
+            context = app,
+            keyVaultRepository = keyVaultRepository,
+            settingsRepository = settingsRepository,
+            liveSessionStore = liveSessionStore,
+            toolRegistry = toolRegistry,
+            agentRuntime = agentRuntime
+        )
+    }
 
     val telegramBridge: TelegramBridge = TelegramBridge(
         keyVaultRepository = keyVaultRepository,

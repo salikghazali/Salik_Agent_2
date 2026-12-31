@@ -72,10 +72,19 @@ fun SettingsModelsSection(
     }
 
     val textModelOptions = remember(modelListState.models) {
-        modelListState.models.filter { it.supportsGenerateContent }.ifEmpty { modelListState.models }
+        val fetched = modelListState.models.filter {
+            it.supportsGenerateContent &&
+                !com.salik.agent.data.remote.ModelFilter.isDeprecatedOrNonChatModel(it.id) &&
+                !com.salik.agent.data.remote.ModelFilter.isLiveModelId(it.id)
+        }
+        fetched.ifEmpty { com.salik.agent.data.remote.ModelFilter.VERIFIED_GEMINI_TEXT_INFO }
     }
     val liveModelOptions = remember(modelListState.models) {
-        modelListState.models.filter { it.supportsLive }.ifEmpty { modelListState.models }
+        val fetched = modelListState.models.filter {
+            it.supportsLive &&
+                com.salik.agent.data.remote.ModelFilter.isLiveModelId(it.id)
+        }
+        fetched.ifEmpty { com.salik.agent.data.remote.ModelFilter.VERIFIED_GEMINI_LIVE_INFO }
     }
 
     GlassCard {

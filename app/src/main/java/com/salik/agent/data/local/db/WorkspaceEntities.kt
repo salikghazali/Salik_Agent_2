@@ -82,3 +82,15 @@ data class CustomModelEntity(
     val hasCustomKey: Boolean,
     val createdAtMs: Long
 )
+
+@Entity(tableName = "workflow_macros")
+data class WorkflowMacroEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val description: String,
+    val prompt: String,
+    val voiceTrigger: String,
+    val isBuiltIn: Boolean,
+    val createdAtMs: Long,
+    val updatedAtMs: Long
+)

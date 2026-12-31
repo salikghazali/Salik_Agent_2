@@ -74,21 +74,11 @@ class GeminiAgentModelGateway(
         )
         val model = com.salik.agent.data.model.UserPreferences.normalizeTextModel(prefs.textModel)
             .removePrefix("models/")
-        val bodyJson = JSONObject().apply {
-            if (effectiveSystemInstruction.isNotBlank()) {
-                put(
-                    "systemInstruction",
-                    JSONObject().put(
-                        "parts",
-                        JSONArray().put(JSONObject().put("text", effectiveSystemInstruction))
-                    )
-                )
-            }
-            put("contents", transcript)
-            if (toolsJson.length() > 0) {
-                put("tools", toolsJson)
-            }
-        }.toString()
+        val bodyJson = buildGeminiToolRequestJson(
+            systemInstruction = effectiveSystemInstruction,
+            transcript = transcript,
+            toolsJson = toolsJson
+        )
 
         var lastError: Throwable? = null
         for (entry in ordered) {
@@ -171,5 +161,47 @@ class GeminiAgentModelGateway(
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        /**
+         * Ensures every turn sent to Gemini REST API uses strictly `"user"` or `"model"`.
+         * Any legacy `"function"` (or `"tool"`) turn persisted from older builds is
+         * safely rewritten to `"user"` so Gemini never fails with HTTP 400.
+         */
+        fun sanitizeTranscriptForGemini(transcript: JSONArray): JSONArray {
+            val clean = JSONArray()
+            for (i in 0 until transcript.length()) {
+                val item = transcript.optJSONObject(i) ?: continue
+                val copy = JSONObject(item.toString())
+                val rawRole = copy.optString("role", "user").trim().lowercase()
+                val validRole = when (rawRole) {
+                    "model", "assistant" -> "model"
+                    "function", "tool", "user" -> "user"
+                    else -> "user"
+                }
+                copy.put("role", validRole)
+                clean.put(copy)
+            }
+            return clean
+        }
+
+        fun buildGeminiToolRequestJson(
+            systemInstruction: String,
+            transcript: JSONArray,
+            toolsJson: JSONArray
+        ): String = JSONObject().apply {
+            if (systemInstruction.isNotBlank()) {
+                put(
+                    "systemInstruction",
+                    JSONObject().put(
+                        "parts",
+                        JSONArray().put(JSONObject().put("text", systemInstruction))
+                    )
+                )
+            }
+            put("contents", sanitizeTranscriptForGemini(transcript))
+            if (toolsJson.length() > 0) {
+                put("tools", toolsJson)
+            }
+        }.toString()
     }
 }

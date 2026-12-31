@@ -3,9 +3,13 @@ package com.salik.agent.service
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.app.KeyguardManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Path
+import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.util.Base64
 import android.view.Display
@@ -60,6 +64,45 @@ class SalikAccessibilityService : AccessibilityService() {
         return dispatchGestureSuspend(GestureDescription.Builder().addStroke(stroke).build())
     }
 
+    suspend fun performTapNode(elementId: Int? = null, labelQuery: String? = null): Boolean {
+        if (isDeviceLocked()) return false
+        val root = rootInActiveWindow ?: return false
+        val node = when {
+            elementId != null && elementId > 0 -> findNodeBySnapshotId(root, elementId)
+            !labelQuery.isNullOrBlank() -> findNodeByLabel(root, labelQuery.trim())
+            else -> null
+        }
+        if (node != null) {
+            var current: AccessibilityNodeInfo? = node
+            var hops = 0
+            while (current != null && hops < 6) {
+                if (current.isClickable && current.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    return true
+                }
+                current = current.parent
+                hops++
+            }
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
+            if (rect.width() > 0 && rect.height() > 0) {
+                return performTap(rect.centerX().toFloat(), rect.centerY().toFloat(), durationMs = 80L)
+            }
+        }
+        // Fallback to cached snapshot bounds if live tree changed slightly
+        if (elementId != null && elementId > 0) {
+            val cached = ScreenSnapshotHolder.findElement(elementId) ?: return false
+            return performTap(cached.bounds.centerX().toFloat(), cached.bounds.centerY().toFloat(), durationMs = 80L)
+        }
+        if (!labelQuery.isNullOrBlank()) {
+            val q = labelQuery.trim()
+            val cached = ScreenSnapshotHolder.latestSnapshot.elements.firstOrNull {
+                it.label.equals(q, ignoreCase = true) || it.label.contains(q, ignoreCase = true)
+            } ?: return false
+            return performTap(cached.bounds.centerX().toFloat(), cached.bounds.centerY().toFloat(), durationMs = 80L)
+        }
+        return false
+    }
+
     suspend fun performSwipe(
         startX: Float,
         startY: Float,
@@ -76,7 +119,7 @@ class SalikAccessibilityService : AccessibilityService() {
         return dispatchGestureSuspend(GestureDescription.Builder().addStroke(stroke).build())
     }
 
-    fun performTypeText(elementId: Int?, text: String): Boolean {
+    fun performTypeText(elementId: Int?, text: String, pressEnter: Boolean = false): Boolean {
         if (isDeviceLocked()) return false
         val root = rootInActiveWindow ?: return false
         val targetNode = if (elementId != null) {
@@ -89,10 +132,25 @@ class SalikAccessibilityService : AccessibilityService() {
         if (targetNode.isPassword) return false
 
         targetNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        targetNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
-        return targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        var entered = targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        if (!entered) {
+            // Clipboard paste fallback for apps whose custom EditText rejects ACTION_SET_TEXT
+            entered = runCatching {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@runCatching false
+                cm.setPrimaryClip(ClipData.newPlainText("salik_input", text))
+                targetNode.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            }.getOrDefault(false)
+        }
+        if (entered && pressEnter && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                targetNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            }
+        }
+        return entered
     }
 
     fun performGlobalNav(action: Int): Boolean {
@@ -180,6 +238,27 @@ class SalikAccessibilityService : AccessibilityService() {
             return null
         }
         return search(root, 0)
+    }
+
+    private fun findNodeByLabel(root: AccessibilityNodeInfo, query: String): AccessibilityNodeInfo? {
+        var partialMatch: AccessibilityNodeInfo? = null
+        fun search(node: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
+            if (node == null || depth > 24) return null
+            val text = node.text?.toString()?.trim().orEmpty()
+            val desc = node.contentDescription?.toString()?.trim().orEmpty()
+            val exact = text.equals(query, ignoreCase = true) || desc.equals(query, ignoreCase = true)
+            if (exact) return node
+            val partial = text.contains(query, ignoreCase = true) || desc.contains(query, ignoreCase = true)
+            if (partial && (partialMatch == null || node.isClickable)) {
+                partialMatch = node
+            }
+            for (i in 0 until node.childCount) {
+                val found = search(node.getChild(i), depth + 1)
+                if (found != null) return found
+            }
+            return null
+        }
+        return search(root, 0) ?: partialMatch
     }
 
     private fun findFirstEditable(node: AccessibilityNodeInfo?, depth: Int = 0): AccessibilityNodeInfo? {

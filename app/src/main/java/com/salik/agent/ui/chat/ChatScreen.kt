@@ -490,33 +490,29 @@ fun ChatScreen(
             state.failoverAlert?.let { alert ->
                 Surface(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    shape = RoundedCornerShape(14.dp),
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("chat_failover_badge"),
+                    shape = RoundedCornerShape(999.dp),
                     color = glass.warningContainer,
-                    border = BorderStroke(1.dp, glass.warningText.copy(alpha = 0.3f))
+                    border = BorderStroke(1.dp, glass.warningText.copy(alpha = 0.25f))
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.SwapHoriz,
                             contentDescription = null,
                             tint = glass.warningText,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = String.format(
-                                strings.chatFailoverFormat,
-                                alert.fromKeyLabel,
-                                alert.statusCode,
-                                alert.toTargetLabel
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "Switched to backup model · ${alert.toTargetLabel}",
+                            style = MaterialTheme.typography.labelSmall,
                             color = glass.warningText,
-                            modifier = Modifier.weight(1f)
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

@@ -63,7 +63,10 @@ class ServiceProviderClient(
         return@withContext when (spec.protocol) {
             ServiceProtocol.GEMINI_NATIVE -> {
                 runCatching {
-                    val models = geminiApiClient.fetchModels(trimmedKey).map { it.id }
+                    val models = ModelFilter.filterChatModelIds(
+                        geminiApiClient.fetchModels(trimmedKey).map { it.id },
+                        providerId = ServicesCatalog.ID_GEMINI
+                    )
                     ServiceTestResult(
                         ok = true,
                         models = models,
@@ -81,13 +84,18 @@ class ServiceProviderClient(
                 testAnthropic(cleanBase, trimmedKey, spec.defaultModelId)
             }
             ServiceProtocol.OPENAI_COMPATIBLE -> {
-                testOpenAiCompat(cleanBase, trimmedKey, spec.defaultModelId)
+                testOpenAiCompat(cleanBase, trimmedKey, spec.defaultModelId, spec.id)
             }
             ServiceProtocol.LOCAL_OFFLINE -> ServiceTestResult(true, listOf(spec.defaultModelId), "Ready")
         }
     }
 
-    private fun testOpenAiCompat(cleanBase: String, apiKey: String, defaultModel: String): ServiceTestResult {
+    private fun testOpenAiCompat(
+        cleanBase: String,
+        apiKey: String,
+        defaultModel: String,
+        providerId: String = ""
+    ): ServiceTestResult {
         val url = "$cleanBase/models"
         val req = Request.Builder()
             .url(url)
@@ -108,12 +116,12 @@ class ServiceProviderClient(
                         message = "HTTP ${resp.code}: $msg"
                     )
                 }
-                val parsed = parseOpenAiModels(body)
+                val parsed = ModelFilter.filterChatModelIds(parseOpenAiModels(body), providerId)
                 val finalList = if (parsed.isNotEmpty()) parsed else listOfNotNull(defaultModel.takeIf { it.isNotBlank() })
                 ServiceTestResult(
                     ok = true,
                     models = finalList,
-                    message = "Verified · ${finalList.size} model(s) available"
+                    message = "Verified · ${finalList.size} live chat model(s) loaded"
                 )
             }
         }.getOrElse { err ->
@@ -144,7 +152,7 @@ class ServiceProviderClient(
                         message = "HTTP ${resp.code}: ${KeyMasker.redactSecrets(SseParser.parseGeminiErrorMessage(body, resp.code))}"
                     )
                 }
-                val parsed = parseOpenAiModels(body)
+                val parsed = ModelFilter.filterChatModelIds(parseOpenAiModels(body), ServicesCatalog.ID_ANTHROPIC)
                 val finalList = if (parsed.isNotEmpty()) parsed else listOf(defaultModel)
                 ServiceTestResult(
                     ok = true,

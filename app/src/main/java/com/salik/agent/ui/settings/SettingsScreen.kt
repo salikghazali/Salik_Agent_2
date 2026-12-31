@@ -24,11 +24,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material3.AlertDialog
@@ -72,6 +74,9 @@ enum class SettingsCategory(
     val icon: ImageVector
 ) {
     MODELS("AI Models & API Keys", "settings_cat_models", Icons.Outlined.Memory),
+    MEMORY("Personal Memory", "settings_cat_memory", Icons.Outlined.Psychology),
+    ROUTINES("Routines & Schedules", "settings_cat_routines", Icons.Outlined.Schedule),
+    WORKFLOWS("1-Tap Workflow Macros", "settings_cat_workflows", Icons.Outlined.AutoAwesome),
     LANGUAGE("Language", "settings_cat_language", Icons.Outlined.Language),
     VOICE("Voice & Live Audio", "settings_cat_voice", Icons.Outlined.GraphicEq),
     APPEARANCE("Appearance & Theme", "settings_cat_appearance", Icons.Outlined.Palette),
@@ -83,7 +88,8 @@ enum class SettingsCategory(
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
-    onOpenServices: () -> Unit = {}
+    onOpenServices: () -> Unit = {},
+    onRunWorkflow: (String) -> Unit = {}
 ) {
     val strings = LocalSalikStrings.current
     val glass = LocalGlassTokens.current
@@ -145,10 +151,15 @@ fun SettingsScreen(
                 val grantedCount = listOf(accessOk, micOk, overlayOk, notifOk).count { it }
                 val hasCrash = remember(context) { CrashLogStore.readLastCrash(context) != null }
 
+                val settingsScrollState = rememberScrollState()
+                LaunchedEffect(activeCategory) {
+                    settingsScrollState.scrollTo(0)
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(settingsScrollState)
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     contentAlignment = Alignment.TopCenter
                 ) {
@@ -178,6 +189,21 @@ fun SettingsScreen(
                                 category = SettingsCategory.MODELS,
                                 subtitle = "${prefs.textModel} · ${current.vault.activeGeminiKeyCount} active key(s)",
                                 onClick = { activeCategory = SettingsCategory.MODELS }
+                            )
+                            SettingsCategoryRow(
+                                category = SettingsCategory.MEMORY,
+                                subtitle = "100% private on-device facts & preferences",
+                                onClick = { activeCategory = SettingsCategory.MEMORY }
+                            )
+                            SettingsCategoryRow(
+                                category = SettingsCategory.ROUTINES,
+                                subtitle = "Recurring & one-time scheduled tasks",
+                                onClick = { activeCategory = SettingsCategory.ROUTINES }
+                            )
+                            SettingsCategoryRow(
+                                category = SettingsCategory.WORKFLOWS,
+                                subtitle = "4 starter macros + custom 1-tap workflows",
+                                onClick = { activeCategory = SettingsCategory.WORKFLOWS }
                             )
                             SettingsCategoryRow(
                                 category = SettingsCategory.LANGUAGE,
@@ -295,6 +321,15 @@ fun SettingsScreen(
                                         onSaveKey = viewModel::saveOpenAiKey,
                                         onRemoveKey = viewModel::removeOpenAiKey
                                     )
+                                }
+                                SettingsCategory.MEMORY -> {
+                                    PersonalMemorySection()
+                                }
+                                SettingsCategory.ROUTINES -> {
+                                    RoutinesSection()
+                                }
+                                SettingsCategory.WORKFLOWS -> {
+                                    WorkflowMacrosSection(onRunMacro = onRunWorkflow)
                                 }
                                 SettingsCategory.LANGUAGE -> {
                                     GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(18.dp)) {

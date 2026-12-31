@@ -170,33 +170,26 @@ data class UserPreferences(
     }
 
     companion object {
-        const val DEFAULT_TEXT_MODEL = "gemini-3.5-flash-lite"
-        const val DEFAULT_PRO_MODEL = "gemini-2.5-pro"
-        const val DEFAULT_LIVE_MODEL = "gemini-live-1"
-        const val FALLBACK_LIVE_MODEL = "gemini-4-live"
+        const val DEFAULT_TEXT_MODEL = com.salik.agent.data.remote.ModelFilter.DEFAULT_GEMINI_TEXT_MODEL
+        const val DEFAULT_BALANCED_MODEL = com.salik.agent.data.remote.ModelFilter.DEFAULT_GEMINI_BALANCED_MODEL
+        const val DEFAULT_PRO_MODEL = com.salik.agent.data.remote.ModelFilter.DEFAULT_GEMINI_PRO_MODEL
+        const val DEFAULT_CARBON_MODEL = com.salik.agent.data.remote.ModelFilter.DEFAULT_GEMINI_CARBON_MODEL
+        const val DEFAULT_LIVE_MODEL = com.salik.agent.data.remote.ModelFilter.DEFAULT_GEMINI_LIVE_MODEL
+        const val FALLBACK_LIVE_MODEL = com.salik.agent.data.remote.ModelFilter.FALLBACK_GEMINI_LIVE_MODEL
         const val DEFAULT_LIVE_VOICE = "Puck"
         const val DEFAULT_ASSISTANT_NAME = "Salik"
 
-        fun normalizeTextModel(raw: String?): String {
-            val cleaned = raw?.trim().orEmpty()
-            val isInvalid = cleaned.isEmpty() ||
-                cleaned.equals("gemini-2.5-flash", ignoreCase = true) ||
-                cleaned.equals("models/gemini-2.5-flash", ignoreCase = true) ||
-                cleaned.contains("3.6", ignoreCase = true) ||
-                cleaned.contains("3.8", ignoreCase = true) ||
-                cleaned.equals("gemini-live-1", ignoreCase = true) ||
-                cleaned.equals("gemini-4-live", ignoreCase = true)
-            return if (isInvalid) DEFAULT_TEXT_MODEL else cleaned.removePrefix("models/")
-        }
+        val VERIFIED_TEXT_MODELS: List<String>
+            get() = com.salik.agent.data.remote.ModelFilter.VERIFIED_GEMINI_TEXT_MODELS
 
-        fun normalizeLiveModel(raw: String?): String {
-            val cleaned = raw?.trim().orEmpty().removePrefix("models/")
-            val isInvalid = cleaned.isEmpty() ||
-                cleaned.contains("3.6", ignoreCase = true) ||
-                cleaned.contains("3.8", ignoreCase = true) ||
-                cleaned.equals("gemini-2.5-flash-native-audio-preview-12-2025", ignoreCase = true)
-            return if (isInvalid) DEFAULT_LIVE_MODEL else cleaned
-        }
+        val VERIFIED_LIVE_MODELS: List<String>
+            get() = com.salik.agent.data.remote.ModelFilter.VERIFIED_GEMINI_LIVE_MODELS
+
+        fun normalizeTextModel(raw: String?): String =
+            com.salik.agent.data.remote.ModelFilter.normalizeGeminiTextModel(raw)
+
+        fun normalizeLiveModel(raw: String?): String =
+            com.salik.agent.data.remote.ModelFilter.normalizeGeminiLiveModel(raw)
 
         fun normalizeVoiceName(raw: String?): String = GeminiLiveVoice.fromName(raw).voiceName
 

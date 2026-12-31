@@ -59,13 +59,15 @@ class GeminiApiClient(
                     )
                 }
                 val (pageModels, nextToken) = SseParser.parseGeminiModelsPage(rawBody)
-                pageModels.forEach { collected[it.id] = it }
+                pageModels
+                    .filterNot { ModelFilter.isDeprecatedOrNonChatModel(it.id) }
+                    .forEach { collected[it.id] = it }
                 pageToken = nextToken
                 pagesRead++
             }
         } while (!pageToken.isNullOrBlank() && pagesRead < MAX_MODEL_PAGES)
 
-        collected.values.sortedBy { it.id }
+        ModelFilter.filterGeminiRemoteModels(collected.values.toList())
     }
 
     fun streamChat(

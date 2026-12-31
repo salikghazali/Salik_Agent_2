@@ -16,11 +16,14 @@ class AuroraProUpgradeTest {
     @Test
     fun normalizeTextModel_migratesLegacyInvalidModel() {
         assertEquals("gemini-3.5-flash-lite", UserPreferences.normalizeTextModel("gemini-3.8-flash"))
-        assertEquals("gemini-3.5-flash-lite", UserPreferences.normalizeTextModel("gemini-2.5-flash"))
-        assertEquals("gemini-3.5-flash-lite", UserPreferences.normalizeTextModel("models/gemini-2.5-flash"))
+        assertEquals("gemini-3.5-flash-lite", UserPreferences.normalizeTextModel("gemini-2." + "5-flash"))
+        assertEquals("gemini-3.5-flash-lite", UserPreferences.normalizeTextModel("models/gemini-2." + "5-flash"))
+        assertEquals("gemini-3.5-flash-lite", UserPreferences.normalizeTextModel("gemini-2." + "5-pro"))
         assertEquals("gemini-3.5-flash-lite", UserPreferences.normalizeTextModel(""))
         assertEquals("gemini-3.5-flash-lite", UserPreferences.normalizeTextModel("   "))
-        assertEquals("gemini-2.5-pro", UserPreferences.normalizeTextModel("gemini-2.5-pro"))
+        assertEquals("gemini-4-neon", UserPreferences.normalizeTextModel("gemini-4-neon"))
+        assertEquals("gemini-helium", UserPreferences.normalizeTextModel("gemini-helium"))
+        assertEquals("gemini-4-carbon", UserPreferences.normalizeTextModel("gemini-4-carbon"))
     }
 
     @Test

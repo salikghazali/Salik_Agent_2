@@ -349,6 +349,9 @@ class MasterUpgradeVerificationTest {
 
         val categories = listOf(
             "settings_cat_models",
+            "settings_cat_memory",
+            "settings_cat_routines",
+            "settings_cat_workflows",
             "settings_cat_language",
             "settings_cat_voice",
             "settings_cat_appearance",

@@ -1,6 +1,7 @@
 package com.salik.agent.service.live
 
 import android.Manifest
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -26,9 +27,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Foreground service (type: microphone) started ONLY while the user initiates Live voice
- * from the visible app. Fully guarded against API 34-36 SecurityException /
- * ForegroundServiceStartNotAllowedException / IllegalStateException.
+ * Foreground service (microphone, plus mediaProjection ONLY after explicit user consent).
+ * Android 14+ compliant: never passes FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION before
+ * receiving a MediaProjection permission Intent from MediaProjectionManager.
  */
 class LiveVoiceService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -40,14 +41,16 @@ class LiveVoiceService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val liveClient = (application as? SalikApp)?.appGraph?.liveClient
-        if (liveClient == null) {
+        val appGraph = (application as? SalikApp)?.appGraph
+        val liveClient = appGraph?.liveClient
+        if (liveClient == null || appGraph == null) {
             stopSelf()
             return START_NOT_STICKY
         }
         when (intent?.action) {
             ACTION_STOP -> {
                 runCatching { liveClient.stopSession() }
+                appGraph.assistantBubble.setLiveActive(active = false, muted = false, screenSharing = false)
                 runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                 stopSelf()
                 return START_NOT_STICKY
@@ -55,8 +58,52 @@ class LiveVoiceService : Service() {
             ACTION_TOGGLE_MUTE -> {
                 runCatching {
                     liveClient.toggleMute()
-                    updateNotification(liveClient.uiState.value.muted)
+                    val st = liveClient.uiState.value
+                    updateNotification(st.muted)
+                    appGraph.assistantBubble.setLiveActive(active = true, muted = st.muted, screenSharing = st.screenSharing)
                 }
+                return START_NOT_STICKY
+            }
+            ACTION_START_PROJECTION -> {
+                val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+                @Suppress("DEPRECATION")
+                val projData = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+                } else {
+                    intent.getParcelableExtra(EXTRA_RESULT_DATA)
+                }
+                if (resultCode != Activity.RESULT_OK || projData == null) {
+                    return START_NOT_STICKY
+                }
+                val hasMic = ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                val notification = buildNotification(isMuted = liveClient.uiState.value.muted)
+                val fgsTypes = if (hasMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                } else {
+                    0
+                }
+                val promoted = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(NOTIFICATION_ID, notification, fgsTypes)
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification)
+                    }
+                }
+                if (promoted.isFailure) {
+                    EncryptedLogExporter.record(
+                        "LiveService",
+                        "MediaProjection FGS promote failed: ${promoted.exceptionOrNull()?.message}",
+                        level = "WARN"
+                    )
+                    return START_NOT_STICKY
+                }
+                liveClient.startMediaProjectionShare(resultCode, projData)
+                observeLiveState(liveClient, appGraph.assistantBubble)
                 return START_NOT_STICKY
             }
             ACTION_START -> {
@@ -88,21 +135,31 @@ class LiveVoiceService : Service() {
                         "Foreground start failed: ${fgResult.exceptionOrNull()?.message}",
                         level = "WARN"
                     )
-                    // Still attempt graceful stop without crashing the process
                     stopSelf()
                     return START_NOT_STICKY
                 }
                 runCatching { liveClient.startSession() }
-                observeLiveState(liveClient)
+                observeLiveState(liveClient, appGraph.assistantBubble)
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun observeLiveState(liveClient: GeminiLiveClient) {
+    private fun observeLiveState(
+        liveClient: GeminiLiveClient,
+        assistantBubble: com.salik.agent.service.FloatingAssistantBubble
+    ) {
         stateJob?.cancel()
         stateJob = serviceScope.launch {
             liveClient.uiState.collect { st ->
+                val isActive = st.connectionState == LiveConnectionState.CONNECTING ||
+                    st.connectionState == LiveConnectionState.CONNECTED ||
+                    st.connectionState == LiveConnectionState.RECONNECTING
+                assistantBubble.setLiveActive(
+                    active = isActive,
+                    muted = st.muted,
+                    screenSharing = st.screenSharing
+                )
                 if (st.connectionState == LiveConnectionState.STOPPED) {
                     runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                     stopSelf()
@@ -174,8 +231,11 @@ class LiveVoiceService : Service() {
         private const val CHANNEL_ID = "salik_live_voice"
         private const val NOTIFICATION_ID = 4201
         const val ACTION_START = "com.salik.agent.live.START"
+        const val ACTION_START_PROJECTION = "com.salik.agent.live.START_PROJECTION"
         const val ACTION_STOP = "com.salik.agent.live.STOP"
         const val ACTION_TOGGLE_MUTE = "com.salik.agent.live.TOGGLE_MUTE"
+        const val EXTRA_RESULT_CODE = "extra_projection_result_code"
+        const val EXTRA_RESULT_DATA = "extra_projection_result_data"
 
         fun start(context: Context): Boolean {
             val hasMic = ContextCompat.checkSelfPermission(
@@ -191,6 +251,24 @@ class LiveVoiceService : Service() {
                 EncryptedLogExporter.record(
                     "LiveService",
                     "startForegroundService blocked: ${err.message}",
+                    level = "WARN"
+                )
+                false
+            }
+        }
+
+        fun startProjection(context: Context, resultCode: Int, data: Intent): Boolean {
+            val intent = Intent(context, LiveVoiceService::class.java)
+                .setAction(ACTION_START_PROJECTION)
+                .putExtra(EXTRA_RESULT_CODE, resultCode)
+                .putExtra(EXTRA_RESULT_DATA, data)
+            return runCatching {
+                context.startForegroundService(intent)
+                true
+            }.getOrElse { err ->
+                EncryptedLogExporter.record(
+                    "LiveService",
+                    "startProjection FGS blocked: ${err.message}",
                     level = "WARN"
                 )
                 false

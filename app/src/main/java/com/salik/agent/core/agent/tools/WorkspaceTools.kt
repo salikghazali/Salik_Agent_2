@@ -111,3 +111,66 @@ class DelegateToAgentTool(
         )
     }
 }
+
+class SaveMemoryTool(
+    private val memoryRepository: com.salik.agent.data.local.db.MemoryRepository
+) : AgentTool {
+    override val name = "save_memory"
+    override val description = "Save a personal fact, preference, or reminder into 100% private on-device Personal Memory."
+    override val baseRiskTier = RiskTier.LOW_READ
+    override val parametersSchema: JSONObject = JSONObject()
+        .put("type", "OBJECT")
+        .put(
+            "properties",
+            JSONObject()
+                .put("content", JSONObject().put("type", "STRING").put("description", "Fact or preference to remember"))
+                .put("category", JSONObject().put("type", "STRING").put("description", "Category such as personal, work, preference, contact"))
+        )
+        .put("required", JSONArray().put("content"))
+
+    override suspend fun execute(args: JSONObject, context: ToolExecutionContext): ToolResult {
+        val content = args.optString("content").trim()
+        if (content.isEmpty()) return ToolResult(false, false, "Parameter 'content' is required.")
+        val category = args.optString("category", "personal").trim().ifEmpty { "personal" }
+        val saved = memoryRepository.saveMemory(
+            content = content,
+            category = category,
+            approved = true,
+            source = "agent"
+        )
+        return ToolResult(
+            success = true,
+            verifiedEvidence = true,
+            outputText = "Saved to Personal Memory (${saved.category}): ${saved.content}",
+            targetSummary = saved.category
+        )
+    }
+}
+
+class SearchMemoryTool(
+    private val memoryRepository: com.salik.agent.data.local.db.MemoryRepository
+) : AgentTool {
+    override val name = "search_memory"
+    override val description = "Search the user's private on-device Personal Memory for relevant facts and preferences."
+    override val baseRiskTier = RiskTier.LOW_READ
+    override val parametersSchema: JSONObject = JSONObject()
+        .put("type", "OBJECT")
+        .put(
+            "properties",
+            JSONObject()
+                .put("query", JSONObject().put("type", "STRING").put("description", "Keywords to search in personal memory"))
+                .put("limit", JSONObject().put("type", "INTEGER").put("description", "Max results (default 6)"))
+        )
+        .put("required", JSONArray().put("query"))
+
+    override suspend fun execute(args: JSONObject, context: ToolExecutionContext): ToolResult {
+        val query = args.optString("query").trim()
+        val limit = args.optInt("limit", 6).coerceIn(1, 20)
+        val matches = memoryRepository.searchRelevantMemories(query, limit)
+        if (matches.isEmpty()) {
+            return ToolResult(true, true, "No matching personal memories found for '$query'.")
+        }
+        val body = matches.joinToString("\n") { "[${it.category}] ${it.content}" }
+        return ToolResult(true, true, body, "memory (${matches.size})", dataIsUntrusted = true)
+    }
+}

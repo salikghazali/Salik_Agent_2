@@ -522,8 +522,10 @@ class TelegramBridge(
                     val keyboard = JSONObject().put(
                         "inline_keyboard",
                         JSONArray()
-                            .put(JSONArray().put(JSONObject().put("text", "Gemini 3.5 Flash Lite").put("callback_data", "model:gemini-3.5-flash-lite")))
-                            .put(JSONArray().put(JSONObject().put("text", "Gemini 3.5 Flash").put("callback_data", "model:gemini-3.5-flash")))
+                            .put(JSONArray().put(JSONObject().put("text", "Gemini 3.5 Flash Lite (Fast)").put("callback_data", "model:${UserPreferences.DEFAULT_TEXT_MODEL}")))
+                            .put(JSONArray().put(JSONObject().put("text", "Gemini Helium (Balanced)").put("callback_data", "model:${UserPreferences.DEFAULT_BALANCED_MODEL}")))
+                            .put(JSONArray().put(JSONObject().put("text", "Gemini 4 Neon (Reasoning)").put("callback_data", "model:${UserPreferences.DEFAULT_PRO_MODEL}")))
+                            .put(JSONArray().put(JSONObject().put("text", "Gemini 4 Carbon (Deep)").put("callback_data", "model:${UserPreferences.DEFAULT_CARBON_MODEL}")))
                             .put(JSONArray().put(JSONObject().put("text", "DeepSeek R1 (Offline)").put("callback_data", "model:${LocalModelCatalog.LOCAL_MODEL_PREFIX}deepseek-r1-distill-qwen-1.5b")))
                     )
                     api.sendMessage(token, chatId, "Active model: $active\nChoose a model below:", keyboard)

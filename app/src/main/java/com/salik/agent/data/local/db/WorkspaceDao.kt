@@ -82,6 +82,9 @@ interface WorkspaceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertScheduleRun(run: ScheduleRunEntity)
 
+    @Query("SELECT * FROM memory_facts WHERE id = :id LIMIT 1")
+    suspend fun getMemoryById(id: String): MemoryFactEntity?
+
     // Unlimited Custom Model Library
     @Query("SELECT * FROM custom_models ORDER BY createdAtMs DESC")
     fun observeCustomModels(): Flow<List<CustomModelEntity>>
@@ -91,4 +94,20 @@ interface WorkspaceDao {
 
     @Query("DELETE FROM custom_models WHERE id = :id")
     suspend fun deleteCustomModel(id: String)
+
+    // 1-Tap Custom Workflow Macros
+    @Query("SELECT * FROM workflow_macros ORDER BY isBuiltIn DESC, updatedAtMs DESC")
+    fun observeWorkflowMacros(): Flow<List<WorkflowMacroEntity>>
+
+    @Query("SELECT * FROM workflow_macros ORDER BY isBuiltIn DESC, updatedAtMs DESC")
+    suspend fun getWorkflowMacrosOnce(): List<WorkflowMacroEntity>
+
+    @Query("SELECT * FROM workflow_macros WHERE id = :id LIMIT 1")
+    suspend fun getWorkflowMacroById(id: String): WorkflowMacroEntity?
+
+    @Upsert
+    suspend fun upsertWorkflowMacro(macro: WorkflowMacroEntity)
+
+    @Query("DELETE FROM workflow_macros WHERE id = :id")
+    suspend fun deleteWorkflowMacro(id: String)
 }

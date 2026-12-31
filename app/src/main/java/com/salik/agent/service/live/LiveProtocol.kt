@@ -35,6 +35,10 @@ data class LiveUiState(
     val sessionResumed: Boolean = false,
     val idleTimedOut: Boolean = false,
     val activeVoiceName: String = "Puck",
+    val activeModelId: String = "gemini-live-1",
+    val lastCloseCode: Int? = null,
+    val retryExhausted: Boolean = false,
+    val screenVisionSource: String = "",
     val statusError: String? = null
 )
 
@@ -63,6 +67,12 @@ sealed interface LiveServerEvent {
 object LiveSetupBuilder {
     const val WS_URL =
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+
+    fun buildWsUrl(apiKey: String): String {
+        val encoded = runCatching { java.net.URLEncoder.encode(apiKey.trim(), "UTF-8") }
+            .getOrDefault(apiKey.trim())
+        return "$WS_URL?key=$encoded"
+    }
 
     fun buildSetupFrame(
         modelId: String,

@@ -50,9 +50,9 @@ data class ToolResult(
 }
 
 data class AgentRunLimits(
-    val maxSteps: Int = 12,
-    val maxTimeMs: Long = 180_000L,
-    val maxTokens: Int = 32_000
+    val maxSteps: Int = 15,
+    val maxTimeMs: Long = 240_000L,
+    val maxTokens: Int = 48_000
 )
 
 /**

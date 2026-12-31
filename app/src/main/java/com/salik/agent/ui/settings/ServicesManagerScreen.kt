@@ -165,11 +165,74 @@ fun ServicesManagerScreen(
                 }
             }
 
+            val clipboardDetected = remember(context) {
+                runCatching {
+                    val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    val raw = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                    com.salik.agent.data.remote.ModelFilter.detectApiKeyInText(raw)
+                }.getOrNull()
+            }
+            var clipboardDismissed by remember { mutableStateOf(false) }
+
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 112.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (clipboardDetected != null && !clipboardDismissed) {
+                    item {
+                        Surface(
+                            onClick = {
+                                val spec = ServicesCatalog.findById(clipboardDetected.providerId) ?: return@Surface
+                                testingIds[spec.id] = true
+                                clipboardDismissed = true
+                                scope.launch {
+                                    appGraph.servicesStore.addService(spec.id)
+                                    expandedIds[spec.id] = true
+                                    val result = client.testAndFetchModels(spec, spec.defaultBaseUrl, clipboardDetected.apiKey)
+                                    appGraph.servicesStore.saveVerifiedService(
+                                        providerId = spec.id,
+                                        plainApiKey = clipboardDetected.apiKey,
+                                        baseUrl = spec.defaultBaseUrl,
+                                        selectedModelId = result.models.firstOrNull() ?: spec.defaultModelId,
+                                        availableModels = result.models,
+                                        verified = result.ok,
+                                        error = if (result.ok) "" else result.message
+                                    )
+                                    feedbackMap[spec.id] = result.ok to result.message
+                                    testingIds[spec.id] = false
+                                }
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .testTag("services_clipboard_key_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Detected ${clipboardDetected.displayName} API key in clipboard — Paste & Verify",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (servicesState.services.isEmpty()) {
                     item {
                         GlassCard(cornerRadius = 24.dp, contentPadding = PaddingValues(20.dp)) {

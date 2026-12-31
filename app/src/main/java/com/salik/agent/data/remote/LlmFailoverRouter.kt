@@ -144,7 +144,7 @@ class LlmFailoverRouter(
                         rawReason = err.message
                     )
                     val nextLabel = orderedGemini.getOrNull(index + 1)?.label
-                        ?: if (hasOpenAi) OpenAiCompatClient.PROVIDER_LABEL else "Fallback Service"
+                        ?: if (hasOpenAi) OpenAiCompatClient.PROVIDER_LABEL else "backup model"
                     emit(
                         LlmStreamEvent.FailoverNotice(
                             fromKeyLabel = entry.label,
@@ -159,25 +159,77 @@ class LlmFailoverRouter(
                     retryAfterSeconds = err.retryAfterSeconds,
                     message = KeyMasker.redactSecrets(err.message)
                 )
+            } catch (err: java.io.IOException) {
+                lastError = err
+                if (!emittedDelta) {
+                    cooldownTracker.markFailure(
+                        keyId = entry.id,
+                        statusCode = 503,
+                        retryAfterSeconds = 10L,
+                        rawReason = err.message ?: "Network error"
+                    )
+                    val nextLabel = orderedGemini.getOrNull(index + 1)?.label
+                        ?: if (hasOpenAi) OpenAiCompatClient.PROVIDER_LABEL else "backup model"
+                    emit(
+                        LlmStreamEvent.FailoverNotice(
+                            fromKeyLabel = entry.label,
+                            statusCode = 503,
+                            toTargetLabel = nextLabel
+                        )
+                    )
+                    continue
+                }
+                throw err
             }
         }
 
         if (hasOpenAi) {
             val openAiKey = keyVaultRepository.getDecryptedOpenAiKey().getOrNull()
             if (!openAiKey.isNullOrBlank()) {
-                openAiCompatClient.streamChat(
-                    baseUrl = prefs.openAiBaseUrl,
-                    apiKey = openAiKey,
-                    model = prefs.openAiModel,
-                    systemInstruction = effectiveSystemInstruction,
-                    history = history
-                ).collect { event -> emit(event) }
-                return@flow
+                var emittedAny = false
+                val openAiSucceeded = runCatching {
+                    openAiCompatClient.streamChat(
+                        baseUrl = prefs.openAiBaseUrl,
+                        apiKey = openAiKey,
+                        model = prefs.openAiModel,
+                        systemInstruction = effectiveSystemInstruction,
+                        history = history
+                    ).collect { event ->
+                        if (event is LlmStreamEvent.Delta) emittedAny = true
+                        emit(event)
+                    }
+                    true
+                }.getOrElse { err ->
+                    lastError = err
+                    false
+                }
+                if (openAiSucceeded && emittedAny) {
+                    return@flow
+                }
             }
         }
 
-        if (tryConfiguredServicesFallback(effectiveSystemInstruction, history, emit = { emit(it) })) {
+        if (tryConfiguredServicesFallback(effectiveSystemInstruction, history, emit = { emit(it) }, fromLabel = prefs.textModel)) {
             return@flow
+        }
+
+        if (localLlmClient != null && prefs.textModel.isNotBlank()) {
+            val emittedLocal = runCatching {
+                emit(
+                    LlmStreamEvent.FailoverNotice(
+                        fromKeyLabel = prefs.textModel,
+                        statusCode = 503,
+                        toTargetLabel = "Offline Backup Model"
+                    )
+                )
+                var gotDelta = false
+                localLlmClient.streamOfflineReply(history, prefs.textModel).collect { evt ->
+                    if (evt is LlmStreamEvent.Delta) gotDelta = true
+                    emit(evt)
+                }
+                gotDelta
+            }.getOrDefault(false)
+            if (emittedLocal) return@flow
         }
 
         throw lastError ?: IllegalStateException("All configured API keys failed")
@@ -186,7 +238,8 @@ class LlmFailoverRouter(
     private suspend fun tryConfiguredServicesFallback(
         systemInstruction: String,
         history: List<ChatTurn>,
-        emit: suspend (LlmStreamEvent) -> Unit
+        emit: suspend (LlmStreamEvent) -> Unit,
+        fromLabel: String = "primary model"
     ): Boolean {
         val store = servicesStore ?: return false
         val state = store.stateFlow.first()
@@ -200,6 +253,13 @@ class LlmFailoverRouter(
             if (spec.requiresApiKey && apiKey.isBlank()) continue
             val model = entry.effectiveModelId()
             val baseUrl = entry.effectiveBaseUrl()
+            emit(
+                LlmStreamEvent.FailoverNotice(
+                    fromKeyLabel = fromLabel,
+                    statusCode = 429,
+                    toTargetLabel = "${spec.displayName} (${model.ifBlank { "backup" }})"
+                )
+            )
             var emittedAny = false
             val succeeded = runCatching {
                 when (spec.protocol) {

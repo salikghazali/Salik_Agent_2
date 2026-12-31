@@ -19,6 +19,8 @@ import com.salik.agent.core.agent.PolicyDecision
 import com.salik.agent.core.agent.PolicyEngine
 import com.salik.agent.core.agent.ToolExecutionContext
 import com.salik.agent.core.agent.ToolRegistry
+import com.salik.agent.core.agent.tools.GeneratePdfTool
+import com.salik.agent.core.agent.tools.ZipInspector
 import com.salik.agent.core.crypto.KeyMasker
 import com.salik.agent.data.local.KeyVaultRepository
 import com.salik.agent.data.local.SettingsRepository
@@ -110,7 +112,8 @@ class ChatViewModel(
     private val policyEngine: PolicyEngine? = null,
     private val modelGateway: AgentModelGateway? = null,
     private val appContext: Context? = null,
-    private val autonomousRunner: AutonomousPhoneTaskRunner? = null
+    private val autonomousRunner: AutonomousPhoneTaskRunner? = null,
+    private val memoryRepository: com.salik.agent.data.local.db.MemoryRepository? = null
 ) : ViewModel() {
 
     private val activeConversationId = MutableStateFlow<String?>(null)
@@ -257,18 +260,39 @@ class ChatViewModel(
             val name = queryDisplayName(context, uri) ?: "document"
             val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
             val extracted = runCatching {
+                val isZip = name.endsWith(".zip", ignoreCase = true) ||
+                    mime.equals("application/zip", ignoreCase = true) ||
+                    mime.equals("application/x-zip-compressed", ignoreCase = true)
                 val isTextLike = mime.startsWith("text/") ||
                     name.endsWith(".txt", ignoreCase = true) ||
                     name.endsWith(".md", ignoreCase = true) ||
                     name.endsWith(".csv", ignoreCase = true) ||
                     name.endsWith(".json", ignoreCase = true) ||
                     name.endsWith(".xml", ignoreCase = true)
-                if (isTextLike) {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
-                        it.readText().take(4_000)
+                when {
+                    isZip -> {
+                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                            val inspected = ZipInspector.inspect(stream)
+                            buildString {
+                                append("ZIP Archive: $name (${inspected.entryCount} file(s))\n")
+                                inspected.entries.forEach { entry ->
+                                    append("- ${entry.safeName} (${entry.sizeBytes} bytes)\n")
+                                }
+                                if (inspected.extractedCombinedText.isNotBlank()) {
+                                    append("\nExtracted text:\n")
+                                    append(inspected.extractedCombinedText)
+                                }
+                            }.trim()
+                        }
                     }
-                } else {
-                    "Attached binary file ($mime): $name"
+                    isTextLike -> {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
+                            it.readText().take(8_000)
+                        }
+                    }
+                    else -> {
+                        "Attached binary file ($mime): $name"
+                    }
                 }
             }.getOrNull()
             val attachment = ChatAttachment(
@@ -388,7 +412,22 @@ class ChatViewModel(
             rawText.ifBlank { "Describe the attached image carefully." }
         }
 
-        // Route multi-step WhatsApp / Open-and-Search commands straight through AutonomousPhoneTaskRunner
+        // Route ZIP + PDF export requests through a real 4-step live-progress workflow
+        val zipAttachment = currentAttachments.firstOrNull {
+            !it.isImage && (it.displayName.endsWith(".zip", ignoreCase = true) ||
+                it.mimeType.contains("zip", ignoreCase = true))
+        }
+        val asksForPdf = rawText.contains("pdf", ignoreCase = true) || rawText.contains("پی ڈی ایف") || rawText.contains("पीडीएफ")
+        if (zipAttachment != null && asksForPdf && appContext != null) {
+            launchZipToPdfWorkflow(
+                zipAttachment = zipAttachment,
+                userPrompt = displayPrompt,
+                ctx = appContext
+            )
+            return
+        }
+
+        // Route multi-step WhatsApp / YouTube / Open-and-Search commands straight through AutonomousPhoneTaskRunner
         if (currentAttachments.isEmpty() && autonomousRunner != null) {
             val parsed = PhoneIntentParser.parse(rawText)
             if (parsed !is ParsedPhoneIntent.GenericMultiStep) {
@@ -510,6 +549,116 @@ class ChatViewModel(
         }
     }
 
+    private fun launchZipToPdfWorkflow(
+        zipAttachment: ChatAttachment,
+        userPrompt: String,
+        ctx: Context
+    ) {
+        failoverAlert.value = null
+        lastError.value = null
+        isStreaming.value = true
+        SalikMoodController.setState(RobotState.EXECUTING)
+
+        streamJob = viewModelScope.launch {
+            var conversationId = activeConversationId.value
+            var assistantMsgId = ""
+            val steps = mutableListOf<String>()
+            suspend fun emit(line: String) {
+                steps.add(line)
+                val cid = conversationId
+                if (cid != null && assistantMsgId.isNotEmpty()) {
+                    chatRepository.updateMessage(
+                        id = assistantMsgId,
+                        conversationId = cid,
+                        content = steps.joinToString("\n"),
+                        status = MessageEntity.STATUS_STREAMING,
+                        modelUsed = "File/PDF Engine",
+                        providerLabel = "Salik On-Device"
+                    )
+                }
+            }
+            try {
+                if (conversationId == null) {
+                    val created = chatRepository.createConversation(userPrompt)
+                    conversationId = created.id
+                    activeConversationId.value = created.id
+                }
+                chatRepository.addUserMessage(conversationId, userPrompt)
+                val msg = chatRepository.createStreamingModelMessage(
+                    conversationId = conversationId,
+                    modelUsed = "File/PDF Engine",
+                    providerLabel = "Salik On-Device"
+                )
+                assistantMsgId = msg.id
+
+                emit("1. [OBSERVED] Opening ZIP archive: ${zipAttachment.displayName}...")
+                val bodyText = withContext(Dispatchers.IO) {
+                    val uri = zipAttachment.uriString?.let { Uri.parse(it) }
+                    val inspected = if (uri != null) {
+                        ctx.contentResolver.openInputStream(uri)?.use { ZipInspector.inspect(it) }
+                    } else null
+                    val listing = inspected?.entries?.joinToString("\n") { "- ${it.safeName} (${it.sizeBytes} bytes)" }.orEmpty()
+                    val text = inspected?.extractedCombinedText.orEmpty().ifBlank { zipAttachment.extractedText.orEmpty() }
+                    Triple(inspected?.entryCount ?: 0, listing, text)
+                }
+                emit("2. [VERIFIED] Extracted ${bodyText.first} safe file(s) from archive.")
+                emit("3. [OBSERVED] Formatting PDF report with Android PdfDocument...")
+                val baseName = zipAttachment.displayName.substringBeforeLast('.').ifBlank { "salik_zip_report" }
+                    .replace(Regex("[^a-zA-Z0-9._-]"), "_").take(42) + "_report.pdf"
+                val pdfBody = buildString {
+                    append("Source Archive: ${zipAttachment.displayName}\n")
+                    append("Files Inspected: ${bodyText.first}\n\n")
+                    if (bodyText.second.isNotBlank()) {
+                        append("Archive Contents:\n")
+                        append(bodyText.second)
+                        append("\n\n")
+                    }
+                    if (bodyText.third.isNotBlank()) {
+                        append("Extracted Text:\n")
+                        append(bodyText.third)
+                    } else {
+                        append("No readable UTF-8 text files were found inside the archive.")
+                    }
+                }
+                val saved = withContext(Dispatchers.IO) {
+                    GeneratePdfTool.savePdfToDownloads(
+                        context = ctx,
+                        fileName = baseName,
+                        title = "Report: ${zipAttachment.displayName}",
+                        body = pdfBody
+                    )
+                }
+                emit("4. [VERIFIED] PDF saved: ${saved.location} (${saved.sizeBytes} bytes).")
+                chatRepository.updateMessage(
+                    id = assistantMsgId,
+                    conversationId = conversationId,
+                    content = steps.joinToString("\n") + "\n\nReady to open or share from your Downloads/SalikAgent folder.",
+                    status = MessageEntity.STATUS_COMPLETE,
+                    modelUsed = "File/PDF Engine",
+                    providerLabel = "Salik On-Device"
+                )
+                SalikMoodController.setTemporaryState(RobotState.SUCCESS, RobotState.IDLE, durationMs = 2_000L)
+            } catch (err: Throwable) {
+                val safeErr = KeyMasker.redactSecrets(err.message ?: "ZIP to PDF failed")
+                lastError.value = safeErr
+                if (conversationId != null && assistantMsgId.isNotEmpty()) {
+                    chatRepository.updateMessage(
+                        id = assistantMsgId,
+                        conversationId = conversationId,
+                        content = steps.joinToString("\n") + "\n\nFailed: $safeErr",
+                        status = MessageEntity.STATUS_FAILED,
+                        modelUsed = "File/PDF Engine",
+                        providerLabel = "Salik On-Device",
+                        errorMessage = safeErr
+                    )
+                }
+            } finally {
+                isStreaming.value = false
+                streamJob = null
+            }
+        }
+    }
+
     private fun launchChatTurn(
         userPrompt: String,
         modelPrompt: String = userPrompt,
@@ -569,10 +718,19 @@ class ChatViewModel(
                     AgentIntelligenceMode.AUTO -> DEFAULT_SYSTEM_INSTRUCTION
                 }
 
+                val memoryContext = runCatching {
+                    memoryRepository?.buildPromptContext(modelPrompt, limit = 5).orEmpty()
+                }.getOrDefault("")
+                val extraParts = buildList {
+                    add(modeInstruction)
+                    add(DEFAULT_SYSTEM_INSTRUCTION)
+                    if (memoryContext.isNotBlank()) add(memoryContext)
+                }.joinToString("\n\n")
+
                 val systemInstruction = DeviceContextProvider.buildSystemInstruction(
                     context = appContext,
                     language = currentState.preferences.language,
-                    extraInstruction = "$modeInstruction\n$DEFAULT_SYSTEM_INSTRUCTION"
+                    extraInstruction = extraParts
                 )
 
                 val canUseToolLoop = imageBase64.isNullOrBlank() &&
@@ -824,7 +982,7 @@ class ChatViewModel(
 
     companion object {
         private const val STREAM_PERSIST_INTERVAL_MS = 120L
-        private const val MAX_TOOL_ROUNDS = 4
+        private const val MAX_TOOL_ROUNDS = 15
         private const val DEFAULT_SYSTEM_INSTRUCTION =
             "Prefer concise, well-structured answers with clear units and verified tool outputs."
 
@@ -868,7 +1026,8 @@ class ChatViewModel(
         private val policyEngine: PolicyEngine? = null,
         private val modelGateway: AgentModelGateway? = null,
         private val appContext: Context? = null,
-        private val autonomousRunner: AutonomousPhoneTaskRunner? = null
+        private val autonomousRunner: AutonomousPhoneTaskRunner? = null,
+        private val memoryRepository: com.salik.agent.data.local.db.MemoryRepository? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -881,7 +1040,8 @@ class ChatViewModel(
                 policyEngine = policyEngine,
                 modelGateway = modelGateway,
                 appContext = appContext,
-                autonomousRunner = autonomousRunner
+                autonomousRunner = autonomousRunner,
+                memoryRepository = memoryRepository
             ) as T
         }
     }

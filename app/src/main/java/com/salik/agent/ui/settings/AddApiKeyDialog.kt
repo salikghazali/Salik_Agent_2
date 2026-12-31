@@ -41,10 +41,18 @@ fun AddApiKeyDialog(
     onSave: (label: String, apiKey: String) -> Unit
 ) {
     val strings = LocalSalikStrings.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     var label by remember { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
     var showSecret by remember { mutableStateOf(false) }
     var showError by remember { mutableStateOf(false) }
+    val detectedKey = remember(context) {
+        runCatching {
+            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            val raw = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+            com.salik.agent.data.remote.ModelFilter.detectApiKeyInText(raw)
+        }.getOrNull()
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -57,6 +65,21 @@ fun AddApiKeyDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (detectedKey != null && apiKey.isBlank()) {
+                    TextButton(
+                        onClick = {
+                            apiKey = detectedKey.apiKey
+                            if (label.isBlank()) label = detectedKey.displayName
+                            showError = false
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("dialog_paste_clipboard_key_button")
+                    ) {
+                        Text("Detected ${detectedKey.displayName} API key in clipboard — Paste")
+                    }
+                }
                 OutlinedTextField(
                     value = label,
                     onValueChange = { label = it.take(40) },
