@@ -6,19 +6,35 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import com.salik.agent.data.model.AppLanguage
 import com.salik.agent.data.model.GeminiLiveVoice
+import com.salik.agent.data.model.GeminiTtsModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 
 /**
- * Safe nullable Android TextToSpeech preview helper that matches Male/Female
- * Gemini Live prebuilt voices by pitch & system voice heuristics.
- * Used both for the Voice Preview button and as an offline fallback when no Gemini key is set.
+ * Gemini-First voice preview & read-aloud player.
+ * Uses Gemini 3.8 TTS (via GeminiTtsEngine) whenever a Gemini API key is configured so every
+ * Male/Female voice sounds genuinely distinct. Android TextToSpeech is used STRICTLY as a
+ * labeled "Offline Fallback" when no key is available or the device is offline.
  */
-class VoicePreviewPlayer(private val context: Context) {
+class VoicePreviewPlayer(
+    private val context: Context,
+    private val geminiTtsEngine: GeminiTtsEngine = GeminiTtsEngine()
+) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
     private var isReady = false
 
-    private fun ensureInit(onReady: (TextToSpeech) -> Unit) {
+    private val _engineLabel = MutableStateFlow("")
+    val engineLabel: StateFlow<String> = _engineLabel.asStateFlow()
+
+    private val _activeVoiceName = MutableStateFlow<String?>(null)
+    val activeVoiceName: StateFlow<String?> = _activeVoiceName.asStateFlow()
+
+    val ttsState: StateFlow<TtsPlaybackState> = geminiTtsEngine.state
+
+    private fun ensureOfflineTtsInit(onReady: (TextToSpeech) -> Unit) {
         val current = tts
         if (current != null && isReady) {
             onReady(current)
@@ -37,16 +53,74 @@ class VoicePreviewPlayer(private val context: Context) {
         }
     }
 
-    fun preview(voice: GeminiLiveVoice, language: AppLanguage = AppLanguage.ENGLISH) {
-        val sample = when (language) {
-            AppLanguage.URDU -> "السلام علیکم، میں سالک ہوں۔ یہ میری ${voice.voiceName} آواز کا نمونہ ہے۔"
-            AppLanguage.HINDI -> "नमस्ते, मैं सालिक हूँ। यह मेरी ${voice.voiceName} आवाज़ का नमूना है।"
-            AppLanguage.ENGLISH -> "Hello, I am Salik. This is a preview of my ${voice.voiceName} voice."
+    /**
+     * Previews a Gemini voice. When [apiKey] is non-blank, calls Gemini 3.8 TTS directly
+     * and never invokes Android TextToSpeech unless the network request fails.
+     */
+    fun preview(
+        voice: GeminiLiveVoice,
+        language: AppLanguage = AppLanguage.ENGLISH,
+        apiKey: String? = null,
+        ttsModel: String = GeminiTtsModel.FAST.modelId
+    ) {
+        val sample = previewSampleText(voice, language)
+        speakText(
+            text = sample,
+            voice = voice,
+            language = language,
+            apiKey = apiKey,
+            ttsModel = ttsModel,
+            utteranceId = "salik_preview_${voice.voiceName}"
+        )
+    }
+
+    fun speakText(
+        text: String,
+        voice: GeminiLiveVoice,
+        language: AppLanguage = AppLanguage.ENGLISH,
+        apiKey: String? = null,
+        ttsModel: String = GeminiTtsModel.FAST.modelId,
+        utteranceId: String = "salik_speak_${System.currentTimeMillis()}"
+    ) {
+        val cleanKey = apiKey?.trim().orEmpty()
+        _activeVoiceName.value = voice.voiceName
+        if (cleanKey.isNotEmpty()) {
+            stopOfflineTts()
+            _engineLabel.value = "Gemini 3.8 TTS"
+            geminiTtsEngine.speak(
+                text = text,
+                voiceName = voice.voiceName,
+                modelId = ttsModel,
+                apiKey = cleanKey,
+                utteranceId = utteranceId,
+                onComplete = { _activeVoiceName.value = null },
+                onErrorFallback = {
+                    // Fallback strictly on network/API failure
+                    _engineLabel.value = "Offline Fallback"
+                    speakOfflineFallback(text, voice, language, utteranceId)
+                }
+            )
+            return
         }
-        ensureInit { engine ->
+        _engineLabel.value = "Offline Fallback"
+        speakOfflineFallback(text, voice, language, utteranceId)
+    }
+
+    private fun speakOfflineFallback(
+        text: String,
+        voice: GeminiLiveVoice,
+        language: AppLanguage,
+        utteranceId: String
+    ) {
+        ensureOfflineTtsInit { engine ->
             applyVoiceProfile(engine, voice, language)
             runCatching {
-                engine.speak(sample, TextToSpeech.QUEUE_FLUSH, null, "salik_preview_${voice.voiceName}")
+                engine.speak(
+                    GeminiTtsEngine.stripMarkdownForSpeech(text),
+                    TextToSpeech.QUEUE_FLUSH,
+                    null,
+                    utteranceId
+                )
             }
         }
     }
@@ -73,7 +147,6 @@ class VoicePreviewPlayer(private val context: Context) {
             if (matching != null) {
                 engine.voice = matching
             }
-            // Differentiate pitch gently per voice so Male/Female previews are clearly distinct
             val pitch = when (voice) {
                 GeminiLiveVoice.CHARON -> 0.80f
                 GeminiLiveVoice.FENRIR -> 0.88f
@@ -89,16 +162,32 @@ class VoicePreviewPlayer(private val context: Context) {
         }
     }
 
-    fun stop() {
+    private fun stopOfflineTts() {
         runCatching { tts?.stop() }
     }
 
+    fun stop() {
+        geminiTtsEngine.stop()
+        stopOfflineTts()
+        _activeVoiceName.value = null
+    }
+
     fun release() {
+        geminiTtsEngine.release()
         runCatching {
             tts?.stop()
             tts?.shutdown()
         }
         tts = null
         isReady = false
+        _activeVoiceName.value = null
+    }
+
+    companion object {
+        fun previewSampleText(voice: GeminiLiveVoice, language: AppLanguage): String = when (language) {
+            AppLanguage.URDU -> "السلام علیکم، میں سالک ہوں۔ یہ میری ${voice.voiceName} آواز کا نمونہ ہے۔"
+            AppLanguage.HINDI -> "नमस्ते, मैं सालिक हूँ। यह मेरी ${voice.voiceName} आवाज़ का नमूना है।"
+            AppLanguage.ENGLISH -> "Hello, I am Salik. This is a preview of my ${voice.voiceName} voice."
+        }
     }
 }

@@ -11,7 +11,9 @@ import com.salik.agent.data.model.AgentIntelligenceMode
 import com.salik.agent.data.model.AppLanguage
 import com.salik.agent.data.model.AppPalette
 import com.salik.agent.data.model.AssistantPersona
+import com.salik.agent.data.model.GeminiTtsModel
 import com.salik.agent.data.model.LiveIdleTimeout
+import com.salik.agent.data.model.SpeechLanguage
 import com.salik.agent.data.model.ThemeMode
 import com.salik.agent.data.model.UserPreferences
 import kotlinx.coroutines.flow.Flow
@@ -39,6 +41,9 @@ class SettingsRepository(
                 textModel = UserPreferences.normalizeTextModel(prefs[KEY_TEXT_MODEL]),
                 liveModel = UserPreferences.normalizeLiveModel(prefs[KEY_LIVE_MODEL]),
                 liveVoiceName = UserPreferences.normalizeVoiceName(prefs[KEY_LIVE_VOICE]),
+                ttsModel = GeminiTtsModel.normalize(prefs[KEY_TTS_MODEL]),
+                speechLanguage = SpeechLanguage.fromKey(prefs[KEY_SPEECH_LANGUAGE]),
+                dictationAutoSend = prefs[KEY_DICTATION_AUTO_SEND] ?: false,
                 defaultAudioRoute = UserPreferences.normalizeAudioRoute(prefs[KEY_DEFAULT_AUDIO_ROUTE]),
                 liveIdleTimeout = LiveIdleTimeout.fromMinutes(rawTimeout ?: 5),
                 openAiEnabled = prefs[KEY_OPENAI_ENABLED] ?: false,
@@ -80,6 +85,18 @@ class SettingsRepository(
     suspend fun setLiveVoiceName(voiceName: String) {
         val cleaned = UserPreferences.normalizeVoiceName(voiceName)
         dataStore.edit { it[KEY_LIVE_VOICE] = cleaned }
+    }
+
+    suspend fun setTtsModel(modelId: String) {
+        dataStore.edit { it[KEY_TTS_MODEL] = GeminiTtsModel.normalize(modelId) }
+    }
+
+    suspend fun setSpeechLanguage(language: SpeechLanguage) {
+        dataStore.edit { it[KEY_SPEECH_LANGUAGE] = language.storageKey }
+    }
+
+    suspend fun setDictationAutoSend(enabled: Boolean) {
+        dataStore.edit { it[KEY_DICTATION_AUTO_SEND] = enabled }
     }
 
     suspend fun setDefaultAudioRoute(route: String) {
@@ -128,6 +145,9 @@ class SettingsRepository(
         private val KEY_TEXT_MODEL = stringPreferencesKey("text_model")
         private val KEY_LIVE_MODEL = stringPreferencesKey("live_model")
         private val KEY_LIVE_VOICE = stringPreferencesKey("live_voice_name")
+        private val KEY_TTS_MODEL = stringPreferencesKey("tts_model")
+        private val KEY_SPEECH_LANGUAGE = stringPreferencesKey("speech_language")
+        private val KEY_DICTATION_AUTO_SEND = booleanPreferencesKey("dictation_auto_send")
         private val KEY_DEFAULT_AUDIO_ROUTE = stringPreferencesKey("default_audio_route")
         private val KEY_LIVE_IDLE_TIMEOUT_MIN = intPreferencesKey("live_idle_timeout_min")
         private val KEY_OPENAI_ENABLED = booleanPreferencesKey("openai_enabled")

@@ -48,10 +48,13 @@ import com.salik.agent.service.FloatingStopOverlay
 import com.salik.agent.service.ScreenSnapshotHolder
 import com.salik.agent.service.alwayson.AgentHealthStore
 import com.salik.agent.service.live.GeminiLiveClient
+import com.salik.agent.service.live.GeminiTranscribeClient
+import com.salik.agent.service.live.GeminiTtsEngine
 import com.salik.agent.service.telegram.TelegramBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -229,6 +232,20 @@ class AppGraph(val app: Application) {
             toolRegistry = toolRegistry,
             agentRuntime = agentRuntime
         )
+    }
+
+    val geminiTtsEngine: GeminiTtsEngine = GeminiTtsEngine()
+
+    val geminiTranscribeClient: GeminiTranscribeClient = GeminiTranscribeClient()
+
+    suspend fun getActiveGeminiApiKey(): String? {
+        val vault = keyVaultRepository.vaultFlow.first()
+        val eligible = vault.geminiKeys.filter {
+            it.enabled && it.status == com.salik.agent.data.model.KeyHealthStatus.READY
+        }
+        return eligible.firstNotNullOfOrNull { entry ->
+            keyVaultRepository.getDecryptedGeminiKey(entry.id).getOrNull()?.takeIf { it.isNotBlank() }
+        }
     }
 
     val telegramBridge: TelegramBridge = TelegramBridge(

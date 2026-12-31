@@ -288,7 +288,8 @@ class GeminiLiveClient(
             systemInstruction = effectiveLivePrompt,
             resumptionHandle = savedHandle,
             toolsJson = toolRegistry.toGeminiToolsJson(),
-            voiceName = chosenVoice
+            voiceName = chosenVoice,
+            speechLanguageHint = prefs.speechLanguage.promptHint
         )
 
         setupCompleted = false

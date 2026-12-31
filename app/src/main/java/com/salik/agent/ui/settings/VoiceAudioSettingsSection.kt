@@ -19,8 +19,10 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.BluetoothAudio
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Hearing
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RecordVoiceOver
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -30,7 +32,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -38,13 +42,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.salik.agent.SalikApp
 import com.salik.agent.data.model.GeminiLiveVoice
+import com.salik.agent.data.model.GeminiTtsModel
 import com.salik.agent.data.model.LiveIdleTimeout
+import com.salik.agent.data.model.SpeechLanguage
 import com.salik.agent.data.model.UserPreferences
 import com.salik.agent.service.live.VoicePreviewPlayer
 import com.salik.agent.ui.components.GlassCard
 import com.salik.agent.ui.i18n.LocalSalikStrings
 import com.salik.agent.ui.theme.AuroraLavender
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -53,23 +62,159 @@ fun VoiceAudioSettingsSection(
     onSelectLiveModel: (String) -> Unit,
     onSelectVoice: (String) -> Unit,
     onSelectAudioRoute: (String) -> Unit,
-    onSelectTimeout: (LiveIdleTimeout) -> Unit
+    onSelectTimeout: (LiveIdleTimeout) -> Unit,
+    onSelectTtsModel: (String) -> Unit = {},
+    onSelectSpeechLanguage: (SpeechLanguage) -> Unit = {},
+    resolveApiKey: suspend () -> String? = { null }
 ) {
     val strings = LocalSalikStrings.current
     val context = LocalContext.current
-    val previewPlayer = remember(context) { VoicePreviewPlayer(context) }
+    val scope = rememberCoroutineScope()
+    val sharedTts = remember(context) {
+        (context.applicationContext as? SalikApp)?.appGraph?.geminiTtsEngine
+    }
+    val previewPlayer = remember(context, sharedTts) {
+        if (sharedTts != null) VoicePreviewPlayer(context, sharedTts) else VoicePreviewPlayer(context)
+    }
+    val engineLabel by previewPlayer.engineLabel.collectAsStateWithLifecycle()
+    val ttsState by previewPlayer.ttsState.collectAsStateWithLifecycle()
+    val activeVoice by previewPlayer.activeVoiceName.collectAsStateWithLifecycle()
 
     DisposableEffect(Unit) {
-        onDispose { previewPlayer.release() }
+        onDispose { previewPlayer.stop() }
     }
 
     val selectedVoice = GeminiLiveVoice.fromName(preferences.liveVoiceName)
+
+    fun previewVoice(voice: GeminiLiveVoice) {
+        if (activeVoice == voice.voiceName && (ttsState.isPlaying || ttsState.isLoading)) {
+            previewPlayer.stop()
+            return
+        }
+        scope.launch {
+            val apiKey = resolveApiKey()
+            previewPlayer.preview(
+                voice = voice,
+                language = preferences.language,
+                apiKey = apiKey,
+                ttsModel = preferences.ttsModel
+            )
+        }
+    }
 
     GlassCard(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(16.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // Speech Recognition Language (4 modes)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Outlined.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                Text(
+                    text = "Speech Language (Gemini Transcribe)",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Text(
+                text = "Used for Chat dictation, Live Voice, and gemini-transcribe-live-1.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SpeechLanguage.entries.forEach { lang ->
+                    FilterChip(
+                        selected = preferences.speechLanguage == lang,
+                        onClick = { onSelectSpeechLanguage(lang) },
+                        label = {
+                            Text(
+                                text = lang.labelFull,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("speech_lang_chip_${lang.storageKey}")
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Gemini 3.8 TTS Model selector
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Outlined.RecordVoiceOver, contentDescription = null, tint = AuroraLavender, modifier = Modifier.size(20.dp))
+                Text(
+                    text = "Gemini 3.8 TTS Model",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GeminiTtsModel.entries.forEach { model ->
+                    FilterChip(
+                        selected = preferences.ttsModel == model.modelId,
+                        onClick = { onSelectTtsModel(model.modelId) },
+                        label = {
+                            Text(
+                                text = model.label,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("tts_model_chip_${model.modelId}")
+                    )
+                }
+            }
+            if (engineLabel.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (engineLabel.contains("Gemini")) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                    } else {
+                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
+                    }
+                ) {
+                    val statusSuffix = when {
+                        ttsState.isLoading && activeVoice != null -> "Synthesizing $activeVoice…"
+                        ttsState.isPlaying && activeVoice != null -> "Playing $activeVoice"
+                        else -> "Last used"
+                    }
+                    Text(
+                        text = "$engineLabel · $statusSuffix",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (engineLabel.contains("Gemini")) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onTertiaryContainer
+                        },
+                        modifier = Modifier
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("tts_engine_status_badge")
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Live Model
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -114,17 +259,19 @@ fun VoiceAudioSettingsSection(
             ) {
                 Icon(Icons.Outlined.RecordVoiceOver, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                 Text(
-                    text = "Male Voices (Gemini Live)",
+                    text = "Male Voices (Gemini 3.8 TTS & Live)",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
             GeminiLiveVoice.maleVoices.forEach { voice ->
+                val isVoiceActive = activeVoice == voice.voiceName && (ttsState.isPlaying || ttsState.isLoading)
                 VoiceOptionRow(
                     voice = voice,
                     selected = selectedVoice == voice,
+                    isPlaying = isVoiceActive,
                     onSelect = { onSelectVoice(voice.voiceName) },
-                    onPreview = { previewPlayer.preview(voice, preferences.language) }
+                    onPreview = { previewVoice(voice) }
                 )
             }
 
@@ -137,17 +284,19 @@ fun VoiceAudioSettingsSection(
             ) {
                 Icon(Icons.Outlined.RecordVoiceOver, contentDescription = null, tint = AuroraLavender, modifier = Modifier.size(20.dp))
                 Text(
-                    text = "Female Voices (Gemini Live)",
+                    text = "Female Voices (Gemini 3.8 TTS & Live)",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
             GeminiLiveVoice.femaleVoices.forEach { voice ->
+                val isVoiceActive = activeVoice == voice.voiceName && (ttsState.isPlaying || ttsState.isLoading)
                 VoiceOptionRow(
                     voice = voice,
                     selected = selectedVoice == voice,
+                    isPlaying = isVoiceActive,
                     onSelect = { onSelectVoice(voice.voiceName) },
-                    onPreview = { previewPlayer.preview(voice, preferences.language) }
+                    onPreview = { previewVoice(voice) }
                 )
             }
 
@@ -234,6 +383,7 @@ fun VoiceAudioSettingsSection(
 private fun VoiceOptionRow(
     voice: GeminiLiveVoice,
     selected: Boolean,
+    isPlaying: Boolean,
     onSelect: () -> Unit,
     onPreview: () -> Unit
 ) {
@@ -272,9 +422,18 @@ private fun VoiceOptionRow(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 modifier = Modifier.heightIn(min = 48.dp).testTag("voice_preview_${voice.voiceName.lowercase()}")
             ) {
-                Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                Icon(
+                    imageVector = if (isPlaying) Icons.Outlined.Stop else Icons.Outlined.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
                 Spacer(Modifier.width(2.dp))
-                Text("Preview", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = if (isPlaying) "Stop" else "Preview",
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.salik.agent.ui.i18n.LocalSalikStrings
 import com.salik.agent.ui.theme.JetBrainsMonoFontFamily
+import com.salik.agent.ui.theme.ScriptTypography
 import kotlinx.coroutines.delay
 
 private sealed interface MarkdownBlock {
@@ -83,60 +84,94 @@ fun MarkdownText(
 @Composable
 private fun MarkdownLine(line: String, textColor: Color) {
     val trimmed = line.trimStart()
-    when {
-        trimmed.isEmpty() -> Unit
-        trimmed.startsWith("### ") -> Text(
-            text = parseInlineStyles(trimmed.removePrefix("### ")),
-            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-            color = textColor
-        )
-        trimmed.startsWith("## ") -> Text(
-            text = parseInlineStyles(trimmed.removePrefix("## ")),
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = textColor
-        )
-        trimmed.startsWith("# ") -> Text(
-            text = parseInlineStyles(trimmed.removePrefix("# ")),
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-            color = textColor
-        )
-        trimmed.startsWith("> ") -> {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        RoundedCornerShape(8.dp)
-                    )
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-            ) {
+    if (trimmed.isEmpty()) return
+    val layoutDir = ScriptTypography.layoutDirectionFor(trimmed)
+    CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
+        when {
+            trimmed.startsWith("### ") -> {
+                val content = trimmed.removePrefix("### ")
                 Text(
-                    text = parseInlineStyles(trimmed.removePrefix("> ")),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "•",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = parseInlineStyles(trimmed.drop(2)),
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = parseInlineStyles(content),
+                    style = ScriptTypography.styleFor(
+                        content,
+                        MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                    ),
                     color = textColor,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
+            trimmed.startsWith("## ") -> {
+                val content = trimmed.removePrefix("## ")
+                Text(
+                    text = parseInlineStyles(content),
+                    style = ScriptTypography.styleFor(
+                        content,
+                        MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    ),
+                    color = textColor,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            trimmed.startsWith("# ") -> {
+                val content = trimmed.removePrefix("# ")
+                Text(
+                    text = parseInlineStyles(content),
+                    style = ScriptTypography.styleFor(
+                        content,
+                        MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                    ),
+                    color = textColor,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            trimmed.startsWith("> ") -> {
+                val content = trimmed.removePrefix("> ")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            RoundedCornerShape(8.dp)
+                        )
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = parseInlineStyles(content),
+                        style = ScriptTypography.styleFor(
+                            content,
+                            MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic)
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+            trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
+                val content = trimmed.drop(2)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "•",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = parseInlineStyles(content),
+                        style = ScriptTypography.styleFor(content, MaterialTheme.typography.bodyMedium),
+                        color = textColor,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            else -> Text(
+                text = parseInlineStyles(line),
+                style = ScriptTypography.styleFor(line, MaterialTheme.typography.bodyMedium),
+                color = textColor,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
-        else -> Text(
-            text = parseInlineStyles(line),
-            style = MaterialTheme.typography.bodyMedium,
-            color = textColor
-        )
     }
 }
 

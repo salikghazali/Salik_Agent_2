@@ -7,7 +7,10 @@ import androidx.lifecycle.viewModelScope
 import com.salik.agent.data.local.KeyVaultRepository
 import com.salik.agent.data.local.SettingsRepository
 import com.salik.agent.data.model.AppLanguage
+import com.salik.agent.data.model.GeminiTtsModel
+import com.salik.agent.data.model.KeyHealthStatus
 import com.salik.agent.data.model.LiveIdleTimeout
+import com.salik.agent.data.model.SpeechLanguage
 import com.salik.agent.data.model.UserPreferences
 import com.salik.agent.service.live.AudioRouteMode
 import com.salik.agent.service.live.GeminiLiveClient
@@ -16,12 +19,15 @@ import com.salik.agent.service.live.LiveVoiceService
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class LiveScreenState(
     val liveModel: String = UserPreferences.DEFAULT_LIVE_MODEL,
     val liveVoiceName: String = UserPreferences.DEFAULT_LIVE_VOICE,
+    val ttsModel: String = GeminiTtsModel.FAST.modelId,
+    val speechLanguage: SpeechLanguage = SpeechLanguage.AUTO,
     val defaultAudioRoute: AudioRouteMode = AudioRouteMode.SPEAKER,
     val idleTimeout: LiveIdleTimeout = LiveIdleTimeout.FIVE_MIN,
     val language: AppLanguage = AppLanguage.ENGLISH,
@@ -33,7 +39,7 @@ class LiveViewModel(
     private val appContext: Context,
     private val liveClient: GeminiLiveClient,
     private val settingsRepository: SettingsRepository,
-    keyVaultRepository: KeyVaultRepository
+    private val keyVaultRepository: KeyVaultRepository
 ) : ViewModel() {
 
     val uiState: StateFlow<LiveScreenState> = combine(
@@ -44,6 +50,8 @@ class LiveViewModel(
         LiveScreenState(
             liveModel = prefs.liveModel,
             liveVoiceName = prefs.liveVoiceName,
+            ttsModel = prefs.ttsModel,
+            speechLanguage = prefs.speechLanguage,
             defaultAudioRoute = runCatching { AudioRouteMode.valueOf(prefs.defaultAudioRoute) }
                 .getOrDefault(AudioRouteMode.SPEAKER),
             idleTimeout = prefs.liveIdleTimeout,
@@ -88,6 +96,18 @@ class LiveViewModel(
 
     fun setLiveVoice(voiceName: String) {
         viewModelScope.launch { settingsRepository.setLiveVoiceName(voiceName) }
+    }
+
+    fun setSpeechLanguage(language: SpeechLanguage) {
+        viewModelScope.launch { settingsRepository.setSpeechLanguage(language) }
+    }
+
+    suspend fun getActiveGeminiApiKey(): String? {
+        val vault = keyVaultRepository.vaultFlow.first()
+        val eligible = vault.geminiKeys.filter { it.enabled && it.status == KeyHealthStatus.READY }
+        return eligible.firstNotNullOfOrNull { entry ->
+            keyVaultRepository.getDecryptedGeminiKey(entry.id).getOrNull()?.takeIf { it.isNotBlank() }
+        }
     }
 
     class Factory(

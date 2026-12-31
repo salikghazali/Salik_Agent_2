@@ -156,93 +156,19 @@ fun SettingsScreen(
                     settingsScrollState.scrollTo(0)
                 }
 
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(settingsScrollState)
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    contentAlignment = Alignment.TopCenter
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 640.dp)
-                            .padding(bottom = 116.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        val selectedCat = activeCategory
-                        if (selectedCat == null) {
-                            Text(
-                                text = strings.settingsTitle,
-                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
-                            Text(
-                                text = "Choose a category to configure Salik Agent cleanly.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
-
-                            SettingsCategoryRow(
-                                category = SettingsCategory.MODELS,
-                                subtitle = "${prefs.textModel} · ${current.vault.activeGeminiKeyCount} active key(s)",
-                                onClick = { activeCategory = SettingsCategory.MODELS }
-                            )
-                            SettingsCategoryRow(
-                                category = SettingsCategory.MEMORY,
-                                subtitle = "100% private on-device facts & preferences",
-                                onClick = { activeCategory = SettingsCategory.MEMORY }
-                            )
-                            SettingsCategoryRow(
-                                category = SettingsCategory.ROUTINES,
-                                subtitle = "Recurring & one-time scheduled tasks",
-                                onClick = { activeCategory = SettingsCategory.ROUTINES }
-                            )
-                            SettingsCategoryRow(
-                                category = SettingsCategory.WORKFLOWS,
-                                subtitle = "4 starter macros + custom 1-tap workflows",
-                                onClick = { activeCategory = SettingsCategory.WORKFLOWS }
-                            )
-                            SettingsCategoryRow(
-                                category = SettingsCategory.LANGUAGE,
-                                subtitle = when (prefs.language) {
-                                    AppLanguage.URDU -> "اردو (RTL)"
-                                    AppLanguage.HINDI -> "हिन्दी (Devanagari)"
-                                    AppLanguage.ENGLISH -> "English"
-                                },
-                                onClick = { activeCategory = SettingsCategory.LANGUAGE }
-                            )
-                            SettingsCategoryRow(
-                                category = SettingsCategory.VOICE,
-                                subtitle = "${prefs.liveModel} · Voice: ${prefs.liveVoiceName}",
-                                onClick = { activeCategory = SettingsCategory.VOICE }
-                            )
-                            SettingsCategoryRow(
-                                category = SettingsCategory.APPEARANCE,
-                                subtitle = "${prefs.themeMode.name.lowercase().replaceFirstChar { it.uppercase() }} · ${prefs.themePalette.storageKey.replace('_', ' ')}",
-                                onClick = { activeCategory = SettingsCategory.APPEARANCE }
-                            )
-                            SettingsCategoryRow(
-                                category = SettingsCategory.PERMISSIONS,
-                                subtitle = "$grantedCount / 4 core permissions granted",
-                                onClick = { activeCategory = SettingsCategory.PERMISSIONS }
-                            )
-                            SettingsCategoryRow(
-                                category = SettingsCategory.ALWAYS_ON,
-                                subtitle = "Background service, floating orb & Telegram bot",
-                                onClick = { activeCategory = SettingsCategory.ALWAYS_ON }
-                            )
-                            SettingsCategoryRow(
-                                category = SettingsCategory.DIAGNOSTICS,
-                                subtitle = if (hasCrash) "1 crash log saved locally" else "Healthy · No crashes recorded",
-                                onClick = { activeCategory = SettingsCategory.DIAGNOSTICS }
-                            )
-                        } else {
-                            // Dedicated sub-screen header with Back button
+                Column(modifier = Modifier.fillMaxSize()) {
+                    val selectedCat = activeCategory
+                    if (selectedCat != null) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 640.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
@@ -271,24 +197,95 @@ fun SettingsScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
+                        }
+                    }
 
-                            when (selectedCat) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(settingsScrollState)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 640.dp)
+                                .padding(bottom = 116.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            if (selectedCat == null) {
+                                Text(
+                                    text = strings.settingsTitle,
+                                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                                Text(
+                                    text = "Choose a category to configure Salik Agent cleanly.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+
+                                SettingsCategoryRow(
+                                    category = SettingsCategory.MODELS,
+                                    subtitle = "Gemini-First · ${prefs.textModel} · ${current.vault.activeGeminiKeyCount} key(s)",
+                                    onClick = { activeCategory = SettingsCategory.MODELS }
+                                )
+                                SettingsCategoryRow(
+                                    category = SettingsCategory.MEMORY,
+                                    subtitle = "100% private on-device facts & preferences",
+                                    onClick = { activeCategory = SettingsCategory.MEMORY }
+                                )
+                                SettingsCategoryRow(
+                                    category = SettingsCategory.ROUTINES,
+                                    subtitle = "Recurring & one-time scheduled tasks",
+                                    onClick = { activeCategory = SettingsCategory.ROUTINES }
+                                )
+                                SettingsCategoryRow(
+                                    category = SettingsCategory.WORKFLOWS,
+                                    subtitle = "4 starter macros + custom 1-tap workflows",
+                                    onClick = { activeCategory = SettingsCategory.WORKFLOWS }
+                                )
+                                SettingsCategoryRow(
+                                    category = SettingsCategory.LANGUAGE,
+                                    subtitle = when (prefs.language) {
+                                        AppLanguage.URDU -> "اردو (Jameel Noori Nastaleeq · RTL)"
+                                        AppLanguage.HINDI -> "हिन्दी (Noto Sans Devanagari)"
+                                        AppLanguage.ENGLISH -> "English"
+                                    },
+                                    onClick = { activeCategory = SettingsCategory.LANGUAGE }
+                                )
+                                SettingsCategoryRow(
+                                    category = SettingsCategory.VOICE,
+                                    subtitle = "TTS 3.8 · ${prefs.speechLanguage.labelShort} · Voice: ${prefs.liveVoiceName}",
+                                    onClick = { activeCategory = SettingsCategory.VOICE }
+                                )
+                                SettingsCategoryRow(
+                                    category = SettingsCategory.APPEARANCE,
+                                    subtitle = "${prefs.themeMode.name.lowercase().replaceFirstChar { it.uppercase() }} · ${prefs.themePalette.storageKey.replace('_', ' ')}",
+                                    onClick = { activeCategory = SettingsCategory.APPEARANCE }
+                                )
+                                SettingsCategoryRow(
+                                    category = SettingsCategory.PERMISSIONS,
+                                    subtitle = "$grantedCount / 4 core permissions granted",
+                                    onClick = { activeCategory = SettingsCategory.PERMISSIONS }
+                                )
+                                SettingsCategoryRow(
+                                    category = SettingsCategory.ALWAYS_ON,
+                                    subtitle = "Background service, floating orb & Telegram bot",
+                                    onClick = { activeCategory = SettingsCategory.ALWAYS_ON }
+                                )
+                                SettingsCategoryRow(
+                                    category = SettingsCategory.DIAGNOSTICS,
+                                    subtitle = if (hasCrash) "1 crash log saved locally" else "Healthy · No crashes recorded",
+                                    onClick = { activeCategory = SettingsCategory.DIAGNOSTICS }
+                                )
+                            } else {
+                                when (selectedCat) {
                                 SettingsCategory.MODELS -> {
-                                    Button(
-                                        onClick = onOpenServices,
-                                        shape = RoundedCornerShape(999.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 50.dp)
-                                            .testTag("settings_open_services_button")
-                                    ) {
-                                        Text(
-                                            text = "Manage AI Services (18 Providers)",
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
                                     SettingsApiKeysSection(
                                         vault = current.vault,
                                         cooldowns = current.cooldowns,
@@ -299,7 +296,6 @@ fun SettingsScreen(
                                         onDeleteRequest = { entry -> pendingDeleteKey = entry },
                                         onClearAllRequest = { showClearAllDialog = true }
                                     )
-                                    FreeOfflineModelsSection(preferences = prefs)
                                     SettingsModelsSection(
                                         preferences = prefs,
                                         modelListState = modelListState,
@@ -309,6 +305,28 @@ fun SettingsScreen(
                                         onResetModels = viewModel::resetModels,
                                         onSelectTimeout = viewModel::setLiveIdleTimeout
                                     )
+                                    Text(
+                                        text = "Backup / Offline Providers",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = 6.dp, start = 4.dp)
+                                    )
+                                    Button(
+                                        onClick = onOpenServices,
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 50.dp)
+                                            .testTag("settings_open_services_button")
+                                    ) {
+                                        Text(
+                                            text = "Manage Backup Providers (18 Services)",
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    FreeOfflineModelsSection(preferences = prefs)
                                     CustomModelLibrarySection(
                                         preferences = prefs,
                                         validateUrl = viewModel::isValidHttpsUrl
@@ -377,7 +395,10 @@ fun SettingsScreen(
                                         onSelectLiveModel = { model -> viewModel.saveModels(prefs.textModel, model) },
                                         onSelectVoice = viewModel::setLiveVoiceName,
                                         onSelectAudioRoute = viewModel::setDefaultAudioRoute,
-                                        onSelectTimeout = viewModel::setLiveIdleTimeout
+                                        onSelectTimeout = viewModel::setLiveIdleTimeout,
+                                        onSelectTtsModel = viewModel::setTtsModel,
+                                        onSelectSpeechLanguage = viewModel::setSpeechLanguage,
+                                        resolveApiKey = viewModel::getActiveGeminiApiKey
                                     )
                                 }
                                 SettingsCategory.APPEARANCE -> {
@@ -425,6 +446,7 @@ fun SettingsScreen(
                 }
             }
         }
+    }
 
         SnackbarHost(
             hostState = snackbarHostState,

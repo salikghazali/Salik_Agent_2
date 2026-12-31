@@ -147,6 +147,59 @@ enum class GeminiLiveVoice(
     }
 }
 
+enum class SpeechLanguage(
+    val storageKey: String,
+    val labelShort: String,
+    val labelFull: String,
+    val bcp47Hint: String,
+    val promptHint: String
+) {
+    AUTO(
+        "auto",
+        "Auto",
+        "Auto-Detect (Urdu / Hindi / EN)",
+        "",
+        "Auto-detect Urdu, Roman Urdu, Hindi, and English code-switching."
+    ),
+    URDU(
+        "ur",
+        "اردو",
+        "اردو (Urdu)",
+        "ur-PK",
+        "Understand and transcribe spoken Urdu (ur-PK/ur-IN) accurately in Urdu script."
+    ),
+    HINDI(
+        "hi",
+        "हिन्दी",
+        "हिन्दी (Hindi)",
+        "hi-IN",
+        "Understand and transcribe spoken Hindi (hi-IN) accurately in Devanagari script."
+    ),
+    ENGLISH(
+        "en",
+        "EN",
+        "English",
+        "en-IN",
+        "Understand and transcribe spoken English (en-IN/en-US) accurately."
+    );
+
+    companion object {
+        fun fromKey(key: String?): SpeechLanguage =
+            entries.firstOrNull { it.storageKey.equals(key?.trim(), ignoreCase = true) } ?: AUTO
+    }
+}
+
+enum class GeminiTtsModel(val modelId: String, val label: String) {
+    FAST("gemini-3.8-flash-lite-tts", "3.8 Flash Lite (Fast)"),
+    STUDIO("gemini-3.8-flash-tts", "3.8 Flash (Studio)");
+
+    companion object {
+        fun normalize(raw: String?): String =
+            entries.firstOrNull { it.modelId.equals(raw?.trim(), ignoreCase = true) }?.modelId
+                ?: FAST.modelId
+    }
+}
+
 data class UserPreferences(
     val language: AppLanguage = AppLanguage.ENGLISH,
     val themeMode: ThemeMode = ThemeMode.LIGHT,
@@ -155,6 +208,9 @@ data class UserPreferences(
     val textModel: String = DEFAULT_TEXT_MODEL,
     val liveModel: String = DEFAULT_LIVE_MODEL,
     val liveVoiceName: String = DEFAULT_LIVE_VOICE,
+    val ttsModel: String = GeminiTtsModel.FAST.modelId,
+    val speechLanguage: SpeechLanguage = SpeechLanguage.AUTO,
+    val dictationAutoSend: Boolean = false,
     val defaultAudioRoute: String = "SPEAKER",
     val liveIdleTimeout: LiveIdleTimeout = LiveIdleTimeout.FIVE_MIN,
     val openAiEnabled: Boolean = false,

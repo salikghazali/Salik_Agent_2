@@ -61,16 +61,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,10 +84,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.salik.agent.SalikApp
 import com.salik.agent.core.util.safeStartActivity
 import com.salik.agent.data.model.AppLanguage
 import com.salik.agent.data.model.GeminiLiveVoice
 import com.salik.agent.data.model.LiveIdleTimeout
+import com.salik.agent.data.model.SpeechLanguage
 import com.salik.agent.service.live.AudioRouteMode
 import com.salik.agent.service.live.LiveConnectionState
 import com.salik.agent.service.live.VoicePreviewPlayer
@@ -96,7 +101,9 @@ import com.salik.agent.ui.components.RobotMood
 import com.salik.agent.ui.i18n.LocalSalikStrings
 import com.salik.agent.ui.theme.AuroraLavender
 import com.salik.agent.ui.theme.LocalGlassTokens
+import com.salik.agent.ui.theme.ScriptTypography
 import com.salik.agent.ui.voice.VoiceListeningOverlay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -117,9 +124,28 @@ fun LiveScreen(
     var showVoicePickerSheet by remember { mutableStateOf(false) }
     var micRequestedOnce by remember { mutableStateOf(false) }
 
-    val previewPlayer = remember(context) { VoicePreviewPlayer(context) }
+    val scope = rememberCoroutineScope()
+    val sharedTts = remember(context) {
+        (context.applicationContext as? SalikApp)?.appGraph?.geminiTtsEngine
+    }
+    val previewPlayer = remember(context, sharedTts) {
+        if (sharedTts != null) VoicePreviewPlayer(context, sharedTts) else VoicePreviewPlayer(context)
+    }
+    val previewEngineLabel by previewPlayer.engineLabel.collectAsStateWithLifecycle()
     DisposableEffect(Unit) {
-        onDispose { previewPlayer.release() }
+        onDispose { previewPlayer.stop() }
+    }
+
+    fun previewGeminiVoice(voice: GeminiLiveVoice) {
+        scope.launch {
+            val apiKey = viewModel.getActiveGeminiApiKey()
+            previewPlayer.preview(
+                voice = voice,
+                language = state.language,
+                apiKey = apiKey,
+                ttsModel = state.ttsModel
+            )
+        }
     }
 
     fun checkMicGranted(): Boolean = runCatching {
@@ -680,6 +706,47 @@ fun LiveScreen(
                         }
                     }
 
+                    // Speech Language selector pill row (Auto / اردو / हिन्दी / EN)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SpeechLanguage.entries.forEach { lang ->
+                            val selected = state.speechLanguage == lang
+                            Surface(
+                                onClick = { viewModel.setSpeechLanguage(lang) },
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                },
+                                border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("live_speech_lang_${lang.storageKey}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                                    Text(
+                                        text = lang.labelShort,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -781,11 +848,16 @@ fun LiveScreen(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary
                                         )
-                                        Text(
-                                            text = line.text,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
+                                        CompositionLocalProvider(
+                                            LocalLayoutDirection provides ScriptTypography.layoutDirectionFor(line.text)
+                                        ) {
+                                            Text(
+                                                text = line.text,
+                                                style = ScriptTypography.styleFor(line.text, MaterialTheme.typography.bodyMedium),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -813,11 +885,24 @@ fun LiveScreen(
                     .padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Choose Gemini Live Voice",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Choose Gemini Voice",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (previewEngineLabel.isNotBlank()) {
+                        Text(
+                            text = previewEngineLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
                 Text(
                     text = "Male Voices",
                     style = MaterialTheme.typography.labelLarge,
@@ -831,7 +916,7 @@ fun LiveScreen(
                             viewModel.setLiveVoice(voice.voiceName)
                             showVoicePickerSheet = false
                         },
-                        onPreview = { previewPlayer.preview(voice, state.language) }
+                        onPreview = { previewGeminiVoice(voice) }
                     )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -848,7 +933,7 @@ fun LiveScreen(
                             viewModel.setLiveVoice(voice.voiceName)
                             showVoicePickerSheet = false
                         },
-                        onPreview = { previewPlayer.preview(voice, state.language) }
+                        onPreview = { previewGeminiVoice(voice) }
                     )
                 }
             }

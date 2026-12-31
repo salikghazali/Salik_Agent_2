@@ -10,6 +10,7 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.util.Base64
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +33,7 @@ class LiveAudioEngine(
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var audioRecord: AudioRecord? = null
     private var echoCanceler: AcousticEchoCanceler? = null
+    private var noiseSuppressor: NoiseSuppressor? = null
     private var audioTrack: AudioTrack? = null
     private var recordJob: Job? = null
 
@@ -169,6 +171,11 @@ class LiveAudioEngine(
                 AcousticEchoCanceler.create(recorder.audioSessionId)?.apply { enabled = true }
             }.getOrNull()
         }
+        if (runCatching { NoiseSuppressor.isAvailable() }.getOrDefault(false)) {
+            noiseSuppressor = runCatching {
+                NoiseSuppressor.create(recorder.audioSessionId)?.apply { enabled = true }
+            }.getOrNull()
+        }
 
         val started = runCatching {
             recorder.startRecording()
@@ -229,6 +236,8 @@ class LiveAudioEngine(
     fun stop() {
         recordJob?.cancel()
         recordJob = null
+        runCatching { noiseSuppressor?.release() }
+        noiseSuppressor = null
         runCatching { echoCanceler?.release() }
         echoCanceler = null
         runCatching {

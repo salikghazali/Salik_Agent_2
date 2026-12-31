@@ -29,6 +29,8 @@ import com.salik.agent.data.local.db.ConversationEntity
 import com.salik.agent.data.local.db.MessageEntity
 import com.salik.agent.data.localai.LocalModelCatalog
 import com.salik.agent.data.model.AgentIntelligenceMode
+import com.salik.agent.data.model.KeyHealthStatus
+import com.salik.agent.data.model.SpeechLanguage
 import com.salik.agent.data.model.UserPreferences
 import com.salik.agent.data.model.VaultSnapshot
 import com.salik.agent.data.remote.ChatTurn
@@ -46,6 +48,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -332,6 +335,22 @@ class ChatViewModel(
 
     fun setIntelligenceMode(mode: AgentIntelligenceMode) {
         viewModelScope.launch { settingsRepository.setIntelligenceMode(mode) }
+    }
+
+    fun setSpeechLanguage(language: SpeechLanguage) {
+        viewModelScope.launch { settingsRepository.setSpeechLanguage(language) }
+    }
+
+    fun setDictationAutoSend(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setDictationAutoSend(enabled) }
+    }
+
+    suspend fun getActiveGeminiApiKey(): String? {
+        val vault = keyVaultRepository.vaultFlow.first()
+        val eligible = vault.geminiKeys.filter { it.enabled && it.status == KeyHealthStatus.READY }
+        return eligible.firstNotNullOfOrNull { entry ->
+            keyVaultRepository.getDecryptedGeminiKey(entry.id).getOrNull()?.takeIf { it.isNotBlank() }
+        }
     }
 
     fun startNewConversation() {

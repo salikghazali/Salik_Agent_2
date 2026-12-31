@@ -16,11 +16,25 @@ val PlusJakartaSansFontFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Bold)
 )
 
+val JameelNooriNastaleeqFontFamily = FontFamily(
+    Font(R.font.jameel_noori_nastaleeq, FontWeight.Normal),
+    Font(R.font.jameel_noori_nastaleeq, FontWeight.Medium),
+    Font(R.font.jameel_noori_nastaleeq, FontWeight.SemiBold),
+    Font(R.font.jameel_noori_nastaleeq, FontWeight.Bold)
+)
+
 val NotoNastaliqUrduFontFamily = FontFamily(
     Font(R.font.noto_nastaliq_urdu, FontWeight.Normal),
     Font(R.font.noto_nastaliq_urdu, FontWeight.Medium),
     Font(R.font.noto_nastaliq_urdu, FontWeight.SemiBold),
     Font(R.font.noto_nastaliq_urdu, FontWeight.Bold)
+)
+
+val NotoSansDevanagariFontFamily = FontFamily(
+    Font(R.font.noto_sans_devanagari, FontWeight.Normal),
+    Font(R.font.noto_sans_devanagari, FontWeight.Medium),
+    Font(R.font.noto_sans_devanagari, FontWeight.SemiBold),
+    Font(R.font.noto_sans_devanagari, FontWeight.Bold)
 )
 
 val JetBrainsMonoFontFamily = FontFamily(
@@ -29,10 +43,10 @@ val JetBrainsMonoFontFamily = FontFamily(
 )
 
 fun salikTypography(language: AppLanguage): Typography {
-    return if (language == AppLanguage.URDU) {
-        urduTypography()
-    } else {
-        englishTypography()
+    return when (language) {
+        AppLanguage.URDU -> urduTypography()
+        AppLanguage.HINDI -> hindiTypography()
+        AppLanguage.ENGLISH -> englishTypography()
     }
 }
 
@@ -108,73 +122,145 @@ private fun englishTypography(): Typography = Typography(
 )
 
 /**
- * Nastaliq requires extra vertical line height so tall ligatures and ascenders never clip.
+ * Jameel Noori Nastaleeq requires +2sp size bump and 1.85x line height so tall ligatures and ascenders never clip.
  */
 private fun urduTypography(): Typography = Typography(
     headlineMedium = TextStyle(
-        fontFamily = NotoNastaliqUrduFontFamily,
+        fontFamily = JameelNooriNastaleeqFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 21.sp,
-        lineHeight = 40.sp
+        fontSize = 26.sp,
+        lineHeight = 48.sp
     ),
     headlineSmall = TextStyle(
-        fontFamily = NotoNastaliqUrduFontFamily,
+        fontFamily = JameelNooriNastaleeqFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 36.sp
+        fontSize = 22.sp,
+        lineHeight = 41.sp
     ),
     titleLarge = TextStyle(
-        fontFamily = NotoNastaliqUrduFontFamily,
+        fontFamily = JameelNooriNastaleeqFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 34.sp
+        fontSize = 20.sp,
+        lineHeight = 37.sp
     ),
     titleMedium = TextStyle(
-        fontFamily = NotoNastaliqUrduFontFamily,
+        fontFamily = JameelNooriNastaleeqFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 15.sp,
-        lineHeight = 30.sp
+        fontSize = 18.sp,
+        lineHeight = 34.sp
     ),
     titleSmall = TextStyle(
-        fontFamily = NotoNastaliqUrduFontFamily,
+        fontFamily = JameelNooriNastaleeqFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 13.sp,
-        lineHeight = 26.sp
+        fontSize = 16.sp,
+        lineHeight = 30.sp
     ),
     bodyLarge = TextStyle(
-        fontFamily = NotoNastaliqUrduFontFamily,
+        fontFamily = JameelNooriNastaleeqFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 28.sp
+        fontSize = 17.sp,
+        lineHeight = 32.sp
     ),
     bodyMedium = TextStyle(
-        fontFamily = NotoNastaliqUrduFontFamily,
+        fontFamily = JameelNooriNastaleeqFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 26.sp
+        fontSize = 16.sp,
+        lineHeight = 30.sp
     ),
     bodySmall = TextStyle(
-        fontFamily = NotoNastaliqUrduFontFamily,
+        fontFamily = JameelNooriNastaleeqFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 24.sp
-    ),
-    labelLarge = TextStyle(
-        fontFamily = NotoNastaliqUrduFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
+        fontSize = 14.sp,
         lineHeight = 26.sp
     ),
+    labelLarge = TextStyle(
+        fontFamily = JameelNooriNastaleeqFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
+        lineHeight = 30.sp
+    ),
     labelMedium = TextStyle(
-        fontFamily = NotoNastaliqUrduFontFamily,
+        fontFamily = JameelNooriNastaleeqFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 22.sp
+        fontSize = 14.sp,
+        lineHeight = 26.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = NotoNastaliqUrduFontFamily,
+        fontFamily = JameelNooriNastaleeqFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 10.sp,
+        fontSize = 13.sp,
+        lineHeight = 24.sp
+    )
+)
+
+/**
+ * Noto Sans Devanagari with 1.45x line height so Hindi matras and vowel signs never clip.
+ */
+private fun hindiTypography(): Typography = Typography(
+    headlineMedium = TextStyle(
+        fontFamily = NotoSansDevanagariFontFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 24.sp,
+        lineHeight = 35.sp
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = NotoSansDevanagariFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 20.sp,
+        lineHeight = 29.sp
+    ),
+    titleLarge = TextStyle(
+        fontFamily = NotoSansDevanagariFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 18.sp,
+        lineHeight = 26.sp
+    ),
+    titleMedium = TextStyle(
+        fontFamily = NotoSansDevanagariFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
+        lineHeight = 23.sp
+    ),
+    titleSmall = TextStyle(
+        fontFamily = NotoSansDevanagariFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 14.sp,
         lineHeight = 20.sp
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = NotoSansDevanagariFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 15.sp,
+        lineHeight = 22.sp
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = NotoSansDevanagariFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp,
+        lineHeight = 21.sp
+    ),
+    bodySmall = TextStyle(
+        fontFamily = NotoSansDevanagariFontFamily,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 18.sp
+    ),
+    labelLarge = TextStyle(
+        fontFamily = NotoSansDevanagariFontFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp
+    ),
+    labelMedium = TextStyle(
+        fontFamily = NotoSansDevanagariFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        lineHeight = 18.sp
+    ),
+    labelSmall = TextStyle(
+        fontFamily = NotoSansDevanagariFontFamily,
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        lineHeight = 16.sp
     )
 )

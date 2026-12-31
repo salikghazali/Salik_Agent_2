@@ -81,10 +81,16 @@ object LiveSetupBuilder {
         toolsJson: JSONArray? = null,
         voiceName: String = "Puck",
         compressionTriggerTokens: Int = 25_000,
-        compressionTargetTokens: Int = 12_800
+        compressionTargetTokens: Int = 12_800,
+        speechLanguageHint: String = ""
     ): JSONObject {
         val fullModel = if (modelId.startsWith("models/")) modelId else "models/$modelId"
         val cleanVoice = voiceName.trim().ifEmpty { "Puck" }
+        val effectiveInstruction = if (speechLanguageHint.isNotBlank()) {
+            "$systemInstruction\n\nSpeech language guidance: ${speechLanguageHint.trim()}"
+        } else {
+            systemInstruction
+        }
         val generationConfig = JSONObject()
             .put("responseModalities", JSONArray().put("AUDIO"))
             .put(
@@ -104,7 +110,7 @@ object LiveSetupBuilder {
                 "systemInstruction",
                 JSONObject().put(
                     "parts",
-                    JSONArray().put(JSONObject().put("text", systemInstruction))
+                    JSONArray().put(JSONObject().put("text", effectiveInstruction))
                 )
             )
             .put("inputAudioTranscription", JSONObject())

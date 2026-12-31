@@ -57,6 +57,8 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.ThumbDown
@@ -75,12 +77,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -90,6 +94,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -102,9 +107,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.salik.agent.SalikApp
 import com.salik.agent.data.local.db.MessageEntity
 import com.salik.agent.data.model.AgentIntelligenceMode
 import com.salik.agent.data.model.AppLanguage
+import com.salik.agent.data.model.GeminiLiveVoice
+import com.salik.agent.data.model.SpeechLanguage
+import com.salik.agent.service.live.GeminiTranscribeClient
+import com.salik.agent.service.live.TranscribeState
+import com.salik.agent.service.live.VoicePreviewPlayer
 import com.salik.agent.ui.components.AuroraRobotOrb
 import com.salik.agent.ui.components.AuroraVoiceWaveform
 import com.salik.agent.ui.components.NoticeBanner
@@ -120,6 +131,8 @@ import com.salik.agent.ui.theme.AuroraBorderSky
 import com.salik.agent.ui.theme.AuroraLavender
 import com.salik.agent.ui.theme.LocalGlassTokens
 import com.salik.agent.ui.theme.LocalSalikMoodColor
+import com.salik.agent.ui.theme.ScriptTypography
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -146,12 +159,32 @@ fun ChatScreen(
     var showHistorySheet by remember { mutableStateOf(false) }
     var showPlusSheet by remember { mutableStateOf(false) }
 
-    // Inline Speech-to-Text dictation state (NEVER opens Live Session!)
+    val coroutineScope = rememberCoroutineScope()
+    val appGraph = remember(context) { (context.applicationContext as? SalikApp)?.appGraph }
+    val transcribeClient = remember(appGraph) { appGraph?.geminiTranscribeClient ?: GeminiTranscribeClient() }
+    val transcribeState by transcribeClient.uiState.collectAsStateWithLifecycle()
+    val ttsPlayer = remember(context, appGraph) {
+        val engine = appGraph?.geminiTtsEngine
+        if (engine != null) VoicePreviewPlayer(context, engine) else VoicePreviewPlayer(context)
+    }
+    val ttsPlayback by ttsPlayer.ttsState.collectAsStateWithLifecycle()
+
+    // Inline Speech-to-Text dictation state (Gemini Transcribe primary, Android SpeechRecognizer offline fallback)
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var isDictating by remember { mutableStateOf(false) }
     var dictationRms by remember { mutableFloatStateOf(0f) }
     var dictationHint by remember { mutableStateOf<String?>(null) }
     var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+    var activeTranscribeMode by remember { mutableStateOf("gemini") }
+
+    fun handleDictatedResult(spoken: String) {
+        if (spoken.isBlank()) return
+        viewModel.appendDictationText(spoken)
+        dictationHint = null
+        if (state.preferences.dictationAutoSend) {
+            viewModel.sendMessage()
+        }
+    }
 
     val fallbackSpeechLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -162,17 +195,18 @@ fun ChatScreen(
                 ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
                 ?.firstOrNull()
             if (!spoken.isNullOrBlank()) {
-                viewModel.appendDictationText(spoken)
-                dictationHint = null
+                handleDictatedResult(spoken)
             }
         }
     }
 
-    fun buildDictationIntent(lang: AppLanguage): Intent {
-        val localeTag = when (lang) {
-            AppLanguage.URDU -> "ur-PK"
-            AppLanguage.HINDI -> "hi-IN"
-            AppLanguage.ENGLISH -> "en-US"
+    fun buildDictationIntent(lang: SpeechLanguage, appLang: AppLanguage): Intent {
+        val localeTag = lang.bcp47Hint.ifBlank {
+            when (appLang) {
+                AppLanguage.URDU -> "ur-PK"
+                AppLanguage.HINDI -> "hi-IN"
+                AppLanguage.ENGLISH -> "en-US"
+            }
         }
         return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -182,21 +216,11 @@ fun ChatScreen(
         }
     }
 
-    fun stopDictation() {
-        isDictating = false
-        dictationRms = 0f
-        runCatching { speechRecognizer?.stopListening() }
-    }
-
-    fun startInlineDictation(lang: AppLanguage) {
-        if (isDictating) {
-            stopDictation()
-            return
-        }
-        dictationHint = null
+    fun startOfflineSpeechFallback(speechLang: SpeechLanguage, appLang: AppLanguage) {
+        activeTranscribeMode = "offline"
         val available = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
         if (!available) {
-            runCatching { fallbackSpeechLauncher.launch(buildDictationIntent(lang)) }
+            runCatching { fallbackSpeechLauncher.launch(buildDictationIntent(speechLang, appLang)) }
                 .onFailure { dictationHint = "Speech-to-text unavailable on this device." }
             return
         }
@@ -205,7 +229,7 @@ fun ChatScreen(
         }.getOrNull()?.also { created ->
             created.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
-                    mainHandler.post { isDictating = true; dictationHint = "Listening… speak now" }
+                    mainHandler.post { isDictating = true; dictationHint = "Offline Fallback · Listening…" }
                 }
                 override fun onBeginningOfSpeech() = Unit
                 override fun onRmsChanged(rmsdB: Float) {
@@ -229,10 +253,7 @@ fun ChatScreen(
                         isDictating = false
                         dictationRms = 0f
                         val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                        if (!best.isNullOrBlank()) {
-                            viewModel.appendDictationText(best)
-                            dictationHint = null
-                        }
+                        if (!best.isNullOrBlank()) handleDictatedResult(best)
                     }
                 }
                 override fun onPartialResults(partialResults: Bundle?) {
@@ -247,16 +268,76 @@ fun ChatScreen(
         }
 
         if (rec == null) {
-            runCatching { fallbackSpeechLauncher.launch(buildDictationIntent(lang)) }
+            runCatching { fallbackSpeechLauncher.launch(buildDictationIntent(speechLang, appLang)) }
             return
         }
         runCatching {
-            rec.startListening(buildDictationIntent(lang))
+            rec.startListening(buildDictationIntent(speechLang, appLang))
             isDictating = true
         }.onFailure {
             isDictating = false
-            runCatching { fallbackSpeechLauncher.launch(buildDictationIntent(lang)) }
+            runCatching { fallbackSpeechLauncher.launch(buildDictationIntent(speechLang, appLang)) }
         }
+    }
+
+    fun stopDictation() {
+        if (activeTranscribeMode == "gemini") {
+            transcribeClient.stopAndTranscribe()
+            isDictating = false
+            dictationRms = 0f
+        } else {
+            isDictating = false
+            dictationRms = 0f
+            runCatching { speechRecognizer?.stopListening() }
+        }
+    }
+
+    fun startInlineDictation(lang: AppLanguage) {
+        if (isDictating || transcribeState.state == TranscribeState.LISTENING || transcribeState.state == TranscribeState.CONNECTING) {
+            stopDictation()
+            return
+        }
+        dictationHint = null
+        val speechLang = state.preferences.speechLanguage
+        coroutineScope.launch {
+            val apiKey = viewModel.getActiveGeminiApiKey()
+            if (!apiKey.isNullOrBlank()) {
+                activeTranscribeMode = "gemini"
+                isDictating = true
+                transcribeClient.start(
+                    apiKey = apiKey,
+                    speechLanguage = speechLang,
+                    onFinalTranscript = { transcript ->
+                        isDictating = false
+                        dictationRms = 0f
+                        handleDictatedResult(transcript)
+                    },
+                    onFallbackNeeded = {
+                        mainHandler.post {
+                            startOfflineSpeechFallback(speechLang, lang)
+                        }
+                    }
+                )
+            } else {
+                startOfflineSpeechFallback(speechLang, lang)
+            }
+        }
+    }
+
+    val effectiveIsDictating = isDictating ||
+        transcribeState.state == TranscribeState.LISTENING ||
+        transcribeState.state == TranscribeState.CONNECTING
+    val effectiveDictationRms = if (activeTranscribeMode == "gemini") transcribeState.rmsLevel else dictationRms
+    val effectiveDictationHint = when {
+        activeTranscribeMode == "gemini" && transcribeState.state == TranscribeState.PROCESSING ->
+            "Transcribing via Gemini…"
+        activeTranscribeMode == "gemini" && transcribeState.interimText.isNotBlank() ->
+            transcribeState.interimText
+        activeTranscribeMode == "gemini" && transcribeState.state == TranscribeState.LISTENING ->
+            "Listening (${state.preferences.speechLanguage.labelShort} · Gemini Transcribe)…"
+        activeTranscribeMode == "gemini" && !transcribeState.error.isNullOrBlank() ->
+            transcribeState.error
+        else -> dictationHint
     }
 
     val micPermLauncher = rememberLauncherForActivityResult(
@@ -332,6 +413,8 @@ fun ChatScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            transcribeClient.cancel()
+            ttsPlayer.stop()
             runCatching {
                 speechRecognizer?.cancel()
                 speechRecognizer?.destroy()
@@ -550,8 +633,37 @@ fun ChatScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         items(state.messages, key = { it.id }) { message ->
+                            val isThisSpeaking = ttsPlayback.activeUtteranceId == message.id &&
+                                (ttsPlayback.isPlaying || ttsPlayback.isLoading)
                             AuroraMessageRow(
                                 message = message,
+                                isSpeaking = isThisSpeaking,
+                                onToggleSpeak = {
+                                    if (isThisSpeaking) {
+                                        ttsPlayer.stop()
+                                    } else {
+                                        coroutineScope.launch {
+                                            val apiKey = viewModel.getActiveGeminiApiKey()
+                                            ttsPlayer.speakText(
+                                                text = message.content,
+                                                voice = GeminiLiveVoice.fromName(state.preferences.liveVoiceName),
+                                                language = state.preferences.language,
+                                                apiKey = apiKey,
+                                                ttsModel = state.preferences.ttsModel,
+                                                utteranceId = message.id
+                                            )
+                                        }
+                                    }
+                                },
+                                onShare = {
+                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, message.content)
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(sendIntent, "Share response"))
+                                    }
+                                },
                                 onRetry = viewModel::retryLastTurn
                             )
                         }
@@ -655,9 +767,11 @@ fun ChatScreen(
                 text = composerText,
                 attachments = attachments,
                 isStreaming = state.isStreaming,
-                isDictating = isDictating,
-                dictationRms = dictationRms,
-                dictationHint = dictationHint,
+                isDictating = effectiveIsDictating,
+                dictationRms = effectiveDictationRms,
+                dictationHint = effectiveDictationHint,
+                speechLanguage = state.preferences.speechLanguage,
+                dictationAutoSend = state.preferences.dictationAutoSend,
                 canSend = state.hasConfiguredProvider,
                 modelBadge = state.preferences.textModel,
                 onTextChange = viewModel::updateComposerText,
@@ -667,6 +781,14 @@ fun ChatScreen(
                 onAttachFile = launchFilePicker,
                 onAttachImage = launchGallery,
                 onRemoveAttachment = viewModel::removeAttachment,
+                onCycleSpeechLanguage = {
+                    val all = SpeechLanguage.entries
+                    val next = all[(all.indexOf(state.preferences.speechLanguage) + 1) % all.size]
+                    viewModel.setSpeechLanguage(next)
+                },
+                onToggleAutoSend = {
+                    viewModel.setDictationAutoSend(!state.preferences.dictationAutoSend)
+                },
                 onMicDictateClick = {
                     val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                         PackageManager.PERMISSION_GRANTED
@@ -903,6 +1025,9 @@ private fun AiAgentHeroEmptyState(
 @Composable
 private fun AuroraMessageRow(
     message: MessageEntity,
+    isSpeaking: Boolean,
+    onToggleSpeak: () -> Unit,
+    onShare: () -> Unit,
     onRetry: () -> Unit
 ) {
     val strings = LocalSalikStrings.current
@@ -928,12 +1053,16 @@ private fun AuroraMessageRow(
                     shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp),
                     color = glass.userBubbleFill
                 ) {
-                    Text(
-                        text = message.content,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = glass.userBubbleText,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                    )
+                    CompositionLocalProvider(
+                        LocalLayoutDirection provides ScriptTypography.layoutDirectionFor(message.content)
+                    ) {
+                        Text(
+                            text = message.content,
+                            style = ScriptTypography.styleFor(message.content, MaterialTheme.typography.bodyMedium),
+                            color = glass.userBubbleText,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -1047,7 +1176,21 @@ private fun AuroraMessageRow(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            IconButton(onClick = { clipboard.setText(AnnotatedString(message.content)) }) {
+                            IconButton(
+                                onClick = onToggleSpeak,
+                                modifier = Modifier.testTag("chat_speak_button_${message.id}")
+                            ) {
+                                Icon(
+                                    imageVector = if (isSpeaking) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.VolumeUp,
+                                    contentDescription = if (isSpeaking) "Stop speaking" else "Speak response",
+                                    tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { clipboard.setText(AnnotatedString(message.content)) },
+                                modifier = Modifier.testTag("chat_copy_button_${message.id}")
+                            ) {
                                 Icon(
                                     imageVector = Icons.Outlined.ContentCopy,
                                     contentDescription = strings.chatCopyCode,
@@ -1055,14 +1198,27 @@ private fun AuroraMessageRow(
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
-                            IconButton(onClick = {}) {
-                                Icon(Icons.Outlined.ThumbUp, contentDescription = "Helpful", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                            IconButton(
+                                onClick = onRetry,
+                                modifier = Modifier.testTag("chat_regen_button_${message.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Regenerate",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
-                            IconButton(onClick = {}) {
-                                Icon(Icons.Outlined.ThumbDown, contentDescription = "Not helpful", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
-                            }
-                            IconButton(onClick = onRetry) {
-                                Icon(Icons.Outlined.Refresh, contentDescription = strings.chatRetryButton, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                            IconButton(
+                                onClick = onShare,
+                                modifier = Modifier.testTag("chat_share_button_${message.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Share,
+                                    contentDescription = "Share response",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                         Text(
@@ -1087,6 +1243,8 @@ private fun AuroraComposerBar(
     isDictating: Boolean,
     dictationRms: Float,
     dictationHint: String?,
+    speechLanguage: SpeechLanguage,
+    dictationAutoSend: Boolean,
     canSend: Boolean,
     modelBadge: String,
     onTextChange: (String) -> Unit,
@@ -1096,6 +1254,8 @@ private fun AuroraComposerBar(
     onAttachFile: () -> Unit,
     onAttachImage: () -> Unit,
     onRemoveAttachment: (String) -> Unit,
+    onCycleSpeechLanguage: () -> Unit,
+    onToggleAutoSend: () -> Unit,
     onMicDictateClick: () -> Unit
 ) {
     val strings = LocalSalikStrings.current
@@ -1192,7 +1352,7 @@ private fun AuroraComposerBar(
                     }
                 }
 
-                // Inline dictation live waveform bar
+                // Inline dictation live waveform bar with Language pill & Auto-Send toggle
                 AnimatedVisibility(visible = isDictating || !dictationHint.isNullOrBlank()) {
                     Row(
                         modifier = Modifier
@@ -1215,10 +1375,50 @@ private fun AuroraComposerBar(
                             text = dictationHint ?: "Listening…",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        Surface(
+                            onClick = onCycleSpeechLanguage,
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_lang_chip")
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                Text(
+                                    text = speechLanguage.labelShort,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = onToggleAutoSend,
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (dictationAutoSend) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_autosend_chip")
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                Text(
+                                    text = "Auto-Send",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (dictationAutoSend) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
                 }
 

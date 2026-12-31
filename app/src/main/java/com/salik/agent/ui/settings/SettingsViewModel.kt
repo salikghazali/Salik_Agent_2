@@ -7,7 +7,9 @@ import com.salik.agent.data.local.KeyVaultRepository
 import com.salik.agent.data.local.SettingsRepository
 import com.salik.agent.data.model.AppLanguage
 import com.salik.agent.data.model.AppPalette
+import com.salik.agent.data.model.KeyHealthStatus
 import com.salik.agent.data.model.LiveIdleTimeout
+import com.salik.agent.data.model.SpeechLanguage
 import com.salik.agent.data.model.ThemeMode
 import com.salik.agent.data.model.UserPreferences
 import com.salik.agent.data.model.VaultSnapshot
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.net.URI
@@ -127,8 +130,28 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setLiveVoiceName(voiceName) }
     }
 
+    fun setTtsModel(modelId: String) {
+        viewModelScope.launch { settingsRepository.setTtsModel(modelId) }
+    }
+
+    fun setSpeechLanguage(language: SpeechLanguage) {
+        viewModelScope.launch { settingsRepository.setSpeechLanguage(language) }
+    }
+
+    fun setDictationAutoSend(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setDictationAutoSend(enabled) }
+    }
+
     fun setDefaultAudioRoute(route: String) {
         viewModelScope.launch { settingsRepository.setDefaultAudioRoute(route) }
+    }
+
+    suspend fun getActiveGeminiApiKey(): String? {
+        val vault = keyVaultRepository.vaultFlow.first()
+        val eligible = vault.geminiKeys.filter { it.enabled && it.status == KeyHealthStatus.READY }
+        return eligible.firstNotNullOfOrNull { entry ->
+            keyVaultRepository.getDecryptedGeminiKey(entry.id).getOrNull()?.takeIf { it.isNotBlank() }
+        }
     }
 
     fun addGeminiKey(label: String, rawApiKey: String) {
