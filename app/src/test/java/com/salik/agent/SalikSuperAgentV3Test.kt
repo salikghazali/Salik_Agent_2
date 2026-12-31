@@ -40,28 +40,28 @@ class SalikSuperAgentV3Test {
     fun smsExpenseParser_parsesIncomeExpenseAndExcludesOtp() {
         val otp = SmsExpenseParser.parseMessage(
             id = "1",
-            sender = "BANK",
-            body = "Your OTP verification code is 492018. Do not share PKR 0.",
+            sender = "HDFC",
+            body = "Your OTP verification code is 492018. Do not share INR 0.",
             timestampMs = 1_700_000_000_000L
         )
         assertNull(otp)
 
         val debit = SmsExpenseParser.parseMessage(
             id = "2",
-            sender = "HBL",
-            body = "PKR 2,450.50 debited from your account at Foodpanda on 31-Dec.",
+            sender = "HDFC",
+            body = "Rs. 2,450.50 debited via UPI at Swiggy on 31-Dec.",
             timestampMs = 1_700_000_000_000L
         )
         assertNotNull(debit)
         assertEquals(TxType.EXPENSE, debit!!.type)
-        assertEquals("PKR", debit.currency)
+        assertEquals("INR", debit.currency)
         assertEquals(2450.50, debit.amount, 0.001)
         assertEquals(TxCategory.FOOD, debit.category)
 
         val credit = SmsExpenseParser.parseMessage(
             id = "3",
-            sender = "HDFC",
-            body = "INR 50,000 credited to your A/c via NEFT salary deposit.",
+            sender = "SBI",
+            body = "₹50,000 credited to your A/c via NEFT salary deposit.",
             timestampMs = 1_700_000_000_000L
         )
         assertNotNull(credit)
@@ -73,6 +73,7 @@ class SalikSuperAgentV3Test {
         assertEquals(50000.0, summary.totalIncome, 0.001)
         assertEquals(2450.50, summary.totalExpense, 0.001)
         assertEquals(1, summary.skippedOtpCount)
+        assertEquals("₹1,25,000", SmsExpenseParser.formatInr(125000.0))
     }
 
     @Test

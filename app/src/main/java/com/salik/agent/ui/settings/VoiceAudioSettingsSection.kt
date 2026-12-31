@@ -23,12 +23,15 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Stop
+import android.content.Intent
+import android.speech.tts.TextToSpeech
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -65,6 +68,7 @@ fun VoiceAudioSettingsSection(
     onSelectTimeout: (LiveIdleTimeout) -> Unit,
     onSelectTtsModel: (String) -> Unit = {},
     onSelectSpeechLanguage: (SpeechLanguage) -> Unit = {},
+    onToggleAutoSpeakReplies: (Boolean) -> Unit = {},
     resolveApiKey: suspend () -> String? = { null }
 ) {
     val strings = LocalSalikStrings.current
@@ -373,6 +377,85 @@ fun VoiceAudioSettingsSection(
                         },
                         modifier = Modifier.heightIn(min = 48.dp).testTag("voice_timeout_${timeout.name.lowercase()}")
                     )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Auto-Speak Replies toggle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Auto-Speak AI Replies",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Automatically read out each completed reply using your selected voice.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = preferences.autoSpeakReplies,
+                    onCheckedChange = onToggleAutoSpeakReplies,
+                    modifier = Modifier.testTag("voice_auto_speak_switch")
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Optional Downloadable Offline Voice Pack (zero APK bloat)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth().testTag("offline_voice_pack_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Offline Voice Pack (Optional)",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Download compact offline Urdu, Hindi, and English voices from Android Speech Services when you have no internet. Keeps the app lightweight.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val intent = Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            runCatching { context.startActivity(intent) }.onFailure {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent("com.android.settings.TTS_SETTINGS").apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("offline_voice_pack_button")
+                    ) {
+                        Text(
+                            text = "Manage / Download Offline Voices",
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

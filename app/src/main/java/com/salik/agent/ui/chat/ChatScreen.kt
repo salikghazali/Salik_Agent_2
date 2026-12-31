@@ -4,15 +4,18 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -106,9 +109,15 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.salik.agent.SalikApp
+import com.salik.agent.core.agent.ResearchPdfPipeline
+import com.salik.agent.core.text.MessageFormatter
 import com.salik.agent.data.local.db.MessageEntity
+import com.salik.agent.data.localai.LocalModelCatalog
 import com.salik.agent.data.model.AgentIntelligenceMode
 import com.salik.agent.data.model.AppLanguage
 import com.salik.agent.data.model.GeminiLiveVoice
@@ -340,13 +349,80 @@ fun ChatScreen(
         else -> dictationHint
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var micGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var micPermanentlyDenied by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val nowGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+                micGranted = nowGranted
+                if (nowGranted) {
+                    micPermanentlyDenied = false
+                    if (dictationHint?.contains("permission", ignoreCase = true) == true) {
+                        dictationHint = null
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val micPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
+        micGranted = granted
         if (granted) {
+            micPermanentlyDenied = false
             startInlineDictation(state.preferences.language)
         } else {
-            dictationHint = "Allow microphone permission to dictate."
+            val activity = context as? Activity
+            val canAskAgain = activity?.let {
+                ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.RECORD_AUDIO)
+            } ?: true
+            micPermanentlyDenied = !canAskAgain
+            dictationHint = if (micPermanentlyDenied) {
+                "Mic permission blocked. Tap Settings to enable Microphone."
+            } else {
+                "Allow microphone permission to dictate."
+            }
+        }
+    }
+
+    // Track last completed AI message for optional Auto-Speak (never re-speaks loaded history)
+    var lastAutoSpokenId by remember(state.activeConversationId) {
+        mutableStateOf(state.messages.lastOrNull()?.id)
+    }
+    val latestMsg = state.messages.lastOrNull()
+    LaunchedEffect(latestMsg?.id, latestMsg?.status, state.preferences.autoSpeakReplies) {
+        if (state.preferences.autoSpeakReplies &&
+            latestMsg != null &&
+            latestMsg.role == MessageEntity.ROLE_MODEL &&
+            latestMsg.status == MessageEntity.STATUS_COMPLETE &&
+            latestMsg.content.isNotBlank() &&
+            latestMsg.id != lastAutoSpokenId
+        ) {
+            lastAutoSpokenId = latestMsg.id
+            val apiKey = viewModel.getActiveGeminiApiKey()
+            val cleanText = MessageFormatter.toPlainReadable(ResearchPdfPipeline.parsePdfCard(latestMsg.content).first)
+            if (cleanText.isNotBlank()) {
+                ttsPlayer.speakText(
+                    text = cleanText,
+                    voice = GeminiLiveVoice.fromName(state.preferences.liveVoiceName),
+                    language = state.preferences.language,
+                    apiKey = apiKey,
+                    ttsModel = state.preferences.ttsModel,
+                    utteranceId = latestMsg.id
+                )
+            }
         }
     }
 
@@ -519,17 +595,25 @@ fun ChatScreen(
                     Surface(
                         onClick = onOpenServices,
                         shape = RoundedCornerShape(999.dp),
-                        color = Color.Transparent,
+                        color = if (state.isLocalModelActive) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                        } else Color.Transparent,
                         modifier = Modifier.testTag("chat_model_selector_pill")
                     ) {
                         Text(
-                            text = "${state.preferences.textModel} · Switch",
+                            text = if (state.isLocalModelActive) {
+                                "Offline · On-Device · ${state.preferences.textModel.removePrefix(LocalModelCatalog.LOCAL_MODEL_PREFIX)}"
+                            } else {
+                                "${state.preferences.textModel} · Switch"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = AuroraLavender,
+                            color = if (state.isLocalModelActive) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else AuroraLavender,
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                         )
                     }
                 }
@@ -633,19 +717,27 @@ fun ChatScreen(
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         items(state.messages, key = { it.id }) { message ->
-                            val isThisSpeaking = ttsPlayback.activeUtteranceId == message.id &&
-                                (ttsPlayback.isPlaying || ttsPlayback.isLoading)
+                            val isThisActive = ttsPlayback.activeUtteranceId == message.id
+                            val isThisLoading = isThisActive && ttsPlayback.isLoading
+                            val isThisSpeaking = isThisActive && (ttsPlayback.isPlaying || ttsPlayback.isLoading)
+                            val (bodyWithoutCard, pdfMeta) = remember(message.content) {
+                                ResearchPdfPipeline.parsePdfCard(message.content)
+                            }
                             AuroraMessageRow(
                                 message = message,
+                                displayBody = bodyWithoutCard,
+                                pdfCardMeta = pdfMeta,
                                 isSpeaking = isThisSpeaking,
+                                isTtsLoading = isThisLoading,
                                 onToggleSpeak = {
                                     if (isThisSpeaking) {
                                         ttsPlayer.stop()
                                     } else {
                                         coroutineScope.launch {
                                             val apiKey = viewModel.getActiveGeminiApiKey()
+                                            val speakText = MessageFormatter.toPlainReadable(bodyWithoutCard)
                                             ttsPlayer.speakText(
-                                                text = message.content,
+                                                text = speakText.ifBlank { message.content },
                                                 voice = GeminiLiveVoice.fromName(state.preferences.liveVoiceName),
                                                 language = state.preferences.language,
                                                 apiKey = apiKey,
@@ -655,10 +747,39 @@ fun ChatScreen(
                                         }
                                     }
                                 },
+                                onOpenPdf = { meta ->
+                                    val targetUri = meta.uriString.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                                    if (targetUri != null) {
+                                        val openIntent = Intent(Intent.ACTION_VIEW).apply {
+                                            setDataAndType(targetUri, "application/pdf")
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        runCatching { context.startActivity(openIntent) }.onFailure {
+                                            val share = Intent(Intent.ACTION_SEND).apply {
+                                                type = "application/pdf"
+                                                putExtra(Intent.EXTRA_STREAM, targetUri)
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            runCatching { context.startActivity(Intent.createChooser(share, "Open or Share PDF")) }
+                                        }
+                                    }
+                                },
+                                onSharePdf = { meta ->
+                                    val targetUri = meta.uriString.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                                    if (targetUri != null) {
+                                        val share = Intent(Intent.ACTION_SEND).apply {
+                                            type = "application/pdf"
+                                            putExtra(Intent.EXTRA_STREAM, targetUri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        runCatching { context.startActivity(Intent.createChooser(share, "Share PDF")) }
+                                    }
+                                },
+                                onSwitchFastOfflineModel = viewModel::switchToFastOfflineModel,
                                 onShare = {
                                     val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, message.content)
+                                        putExtra(Intent.EXTRA_TEXT, MessageFormatter.cleanPlainText(bodyWithoutCard))
                                     }
                                     runCatching {
                                         context.startActivity(Intent.createChooser(sendIntent, "Share response"))
@@ -792,11 +913,26 @@ fun ChatScreen(
                 onMicDictateClick = {
                     val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                         PackageManager.PERMISSION_GRANTED
-                    if (granted) {
-                        startInlineDictation(state.preferences.language)
-                    } else {
-                        runCatching { micPermLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+                    micGranted = granted
+                    when {
+                        granted -> startInlineDictation(state.preferences.language)
+                        micPermanentlyDenied -> {
+                            val appSettingsIntent = Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", context.packageName, null)
+                            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                            runCatching { context.startActivity(appSettingsIntent) }
+                        }
+                        else -> runCatching { micPermLauncher.launch(Manifest.permission.RECORD_AUDIO) }
                     }
+                },
+                showMicSettingsButton = micPermanentlyDenied && !micGranted,
+                onOpenAppSettings = {
+                    val appSettingsIntent = Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", context.packageName, null)
+                    ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                    runCatching { context.startActivity(appSettingsIntent) }
                 }
             )
         }
@@ -1025,8 +1161,14 @@ private fun AiAgentHeroEmptyState(
 @Composable
 private fun AuroraMessageRow(
     message: MessageEntity,
+    displayBody: String = message.content,
+    pdfCardMeta: ResearchPdfPipeline.Companion.PdfCardMeta? = null,
     isSpeaking: Boolean,
+    isTtsLoading: Boolean = false,
     onToggleSpeak: () -> Unit,
+    onOpenPdf: (ResearchPdfPipeline.Companion.PdfCardMeta) -> Unit = {},
+    onSharePdf: (ResearchPdfPipeline.Companion.PdfCardMeta) -> Unit = {},
+    onSwitchFastOfflineModel: () -> Unit = {},
     onShare: () -> Unit,
     onRetry: () -> Unit
 ) {
@@ -1042,23 +1184,38 @@ private fun AuroraMessageRow(
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                IconButton(
+                    onClick = onToggleSpeak,
+                    modifier = Modifier.testTag("chat_speak_user_button_${message.id}")
+                ) {
+                    if (isTtsLoading) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(
+                            imageVector = if (isSpeaking) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.VolumeUp,
+                            contentDescription = if (isSpeaking) "Stop speaking" else "Listen to message",
+                            tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
                 Surface(
-                    modifier = Modifier.widthIn(max = 280.dp),
+                    modifier = Modifier.widthIn(max = 264.dp),
                     shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp),
                     color = glass.userBubbleFill
                 ) {
                     CompositionLocalProvider(
-                        LocalLayoutDirection provides ScriptTypography.layoutDirectionFor(message.content)
+                        LocalLayoutDirection provides ScriptTypography.layoutDirectionFor(displayBody)
                     ) {
                         Text(
-                            text = message.content,
-                            style = ScriptTypography.styleFor(message.content, MaterialTheme.typography.bodyMedium),
+                            text = displayBody,
+                            style = ScriptTypography.styleFor(displayBody, MaterialTheme.typography.bodyMedium),
                             color = glass.userBubbleText,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         )
@@ -1085,6 +1242,11 @@ private fun AuroraMessageRow(
             )
         }
     } else {
+        val mentionsOom = (message.errorMessage.orEmpty() + " " + displayBody).let {
+            it.contains("out of memory", ignoreCase = true) ||
+                it.contains("Switch to Qwen 0.5B", ignoreCase = true) ||
+                it.contains("Low available RAM", ignoreCase = true)
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top,
@@ -1113,13 +1275,76 @@ private fun AuroraMessageRow(
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (message.content.isNotEmpty()) {
+                        if (displayBody.isNotEmpty()) {
                             MarkdownText(
-                                markdown = message.content,
+                                markdown = displayBody,
                                 textColor = MaterialTheme.colorScheme.onSurface
                             )
+                        }
+                        if (pdfCardMeta != null) {
+                            Surface(
+                                onClick = { onOpenPdf(pdfCardMeta) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("chat_pdf_card")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Description,
+                                        contentDescription = "PDF file",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = pdfCardMeta.fileName,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Tap to open · ${pdfCardMeta.location}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onSharePdf(pdfCardMeta) },
+                                        modifier = Modifier.testTag("chat_pdf_share_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Share,
+                                            contentDescription = "Share PDF",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (mentionsOom) {
+                            OutlinedButton(
+                                onClick = onSwitchFastOfflineModel,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("chat_switch_qwen_fast_pill")
+                            ) {
+                                Text(
+                                    text = "Switch to Qwen 0.5B (Fast)",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                         when (message.status) {
                             MessageEntity.STATUS_STREAMING -> {
@@ -1166,7 +1391,7 @@ private fun AuroraMessageRow(
                     }
                 }
 
-                if (message.content.isNotBlank() && message.status != MessageEntity.STATUS_STREAMING) {
+                if (displayBody.isNotBlank() && message.status != MessageEntity.STATUS_STREAMING) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1180,15 +1405,19 @@ private fun AuroraMessageRow(
                                 onClick = onToggleSpeak,
                                 modifier = Modifier.testTag("chat_speak_button_${message.id}")
                             ) {
-                                Icon(
-                                    imageVector = if (isSpeaking) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.VolumeUp,
-                                    contentDescription = if (isSpeaking) "Stop speaking" else "Speak response",
-                                    tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                if (isTtsLoading) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(
+                                        imageVector = if (isSpeaking) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.VolumeUp,
+                                        contentDescription = if (isSpeaking) "Stop speaking" else "Speak response",
+                                        tint = if (isSpeaking) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                             IconButton(
-                                onClick = { clipboard.setText(AnnotatedString(message.content)) },
+                                onClick = { clipboard.setText(AnnotatedString(MessageFormatter.cleanPlainText(displayBody))) },
                                 modifier = Modifier.testTag("chat_copy_button_${message.id}")
                             ) {
                                 Icon(
@@ -1256,7 +1485,9 @@ private fun AuroraComposerBar(
     onRemoveAttachment: (String) -> Unit,
     onCycleSpeechLanguage: () -> Unit,
     onToggleAutoSend: () -> Unit,
-    onMicDictateClick: () -> Unit
+    onMicDictateClick: () -> Unit,
+    showMicSettingsButton: Boolean = false,
+    onOpenAppSettings: () -> Unit = {}
 ) {
     val strings = LocalSalikStrings.current
     val glass = LocalGlassTokens.current
@@ -1379,6 +1610,16 @@ private fun AuroraComposerBar(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
+                        if (showMicSettingsButton) {
+                            OutlinedButton(
+                                onClick = onOpenAppSettings,
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_open_app_settings")
+                            ) {
+                                Text("Settings", maxLines = 1, softWrap = false)
+                            }
+                        }
                         Surface(
                             onClick = onCycleSpeechLanguage,
                             shape = RoundedCornerShape(999.dp),

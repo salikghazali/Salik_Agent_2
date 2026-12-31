@@ -64,18 +64,23 @@ object SmsExpenseParser {
     )
 
     private val debitRegex = Regex(
-        """\b(debited|spent|paid|withdrawn|sent|purchase|charged|txn of|payment of|transferred to|deducted)\b""",
+        """\b(debited|spent|paid|withdrawn|sent|purchase|charged|txn of|payment of|transferred to|deducted|autopay|atm|pos|upi)\b""",
         RegexOption.IGNORE_CASE
     )
 
     private val creditRegex = Regex(
-        """\b(credited|received|deposited|refund|salary|cashback received|transferred from|added to)\b""",
+        """\b(credited|received|deposited|refund|salary|cashback received|transferred from|added to|reversed)\b""",
         RegexOption.IGNORE_CASE
     )
 
     private val amountPatterns = listOf(
-        Regex("""(PKR|Rs\.?|INR|₹|\$|USD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", RegexOption.IGNORE_CASE),
-        Regex("""([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(PKR|Rs\.?|INR|USD)""", RegexOption.IGNORE_CASE)
+        Regex("""(INR|Rs\.?|₹|\$|USD)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""", RegexOption.IGNORE_CASE),
+        Regex("""([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(INR|Rs\.?|USD)""", RegexOption.IGNORE_CASE)
+    )
+
+    private val indianBanksAndWallets = listOf(
+        "sbi", "hdfc", "icici", "axis", "kotak", "pnb", "bob", "canara", "indusind",
+        "idfc", "yes bank", "gpay", "google pay", "phonepe", "paytm", "bhim", "amazon pay"
     )
 
     private val merchantRegex = Regex(
@@ -85,6 +90,13 @@ object SmsExpenseParser {
 
     fun isOtpOrSensitive(body: String): Boolean {
         return otpExclusionRegex.containsMatchIn(body)
+    }
+
+    fun isIndianBankSenderOrBody(sender: String, body: String): Boolean {
+        val hay = "$sender $body".lowercase(Locale.ROOT)
+        return indianBanksAndWallets.any { it in hay } ||
+            hay.contains("upi") || hay.contains("imps") || hay.contains("neft") ||
+            hay.contains("rtgs") || hay.contains("autopay")
     }
 
     fun parseMessage(
@@ -108,7 +120,9 @@ object SmsExpenseParser {
             hasCredit && !hasDebit -> TxType.INCOME
             hasDebit && !hasCredit -> TxType.EXPENSE
             // If both words appear (e.g., "refund credited for purchase"), prefer credit
-            clean.contains("refund", ignoreCase = true) || clean.contains("credited", ignoreCase = true) -> TxType.INCOME
+            clean.contains("refund", ignoreCase = true) ||
+                clean.contains("credited", ignoreCase = true) ||
+                clean.contains("reversed", ignoreCase = true) -> TxType.INCOME
             else -> TxType.EXPENSE
         }
 
@@ -149,21 +163,49 @@ object SmsExpenseParser {
     }
 
     fun normalizeCurrency(raw: String): String = when {
-        raw.contains("PKR", ignoreCase = true) -> "PKR"
-        raw.contains("₹") || raw.contains("INR", ignoreCase = true) -> "INR"
+        raw.contains("₹") || raw.contains("INR", ignoreCase = true) || raw.contains("RS", ignoreCase = true) -> "INR"
         raw.contains("$") || raw.contains("USD", ignoreCase = true) -> "USD"
-        raw.contains("RS", ignoreCase = true) -> "Rs"
-        else -> raw.uppercase(Locale.US)
+        else -> "INR"
+    }
+
+    fun formatInr(amount: Double, currency: String = "INR"): String {
+        val negative = amount < 0
+        val absVal = kotlin.math.abs(amount)
+        val hasFraction = kotlin.math.abs(absVal - kotlin.math.floor(absVal)) > 0.005
+        val roundedLong = absVal.toLong()
+        val intStr = formatIndianInteger(roundedLong)
+        val formattedNumber = if (hasFraction) {
+            val frac = String.format(Locale.US, "%.2f", absVal - roundedLong).substring(1)
+            "$intStr$frac"
+        } else {
+            intStr
+        }
+        val prefix = if (currency.equals("USD", ignoreCase = true)) "$" else "₹"
+        return if (negative) "-$prefix$formattedNumber" else "$prefix$formattedNumber"
+    }
+
+    private fun formatIndianInteger(value: Long): String {
+        val digits = value.toString()
+        if (digits.length <= 3) return digits
+        val lastThree = digits.takeLast(3)
+        var rest = digits.dropLast(3)
+        val groups = mutableListOf<String>()
+        while (rest.length > 2) {
+            groups.add(0, rest.takeLast(2))
+            rest = rest.dropLast(2)
+        }
+        if (rest.isNotEmpty()) groups.add(0, rest)
+        return (groups + lastThree).joinToString(",")
     }
 
     fun detectCategory(body: String, merchant: String): TxCategory {
         val haystack = "$body $merchant".lowercase(Locale.US)
         return when {
-            listOf("foodpanda", "zomato", "swiggy", "kfc", "mcdonald", "pizza", "cafe", "coffee", "restaurant", "bakery", "burger", "dining").any { it in haystack } -> TxCategory.FOOD
-            listOf("amazon", "daraz", "flipkart", "mart", "store", "shop", "mall", "nike", "zar", "grocery", "supermarket").any { it in haystack } -> TxCategory.SHOPPING
-            listOf("electric", "bill", "water", "gas", "internet", "wifi", "ptcl", "airtel", "jio", "jazz", "telenor", "zong", "recharge", "mobile", "postpaid", "netflix", "rent").any { it in haystack } -> TxCategory.BILLS
-            listOf("uber", "careem", "ola", "indrive", "fuel", "petrol", "pso", "shell", "flight", "airline", "train", "bus", "ticket", "toll", "metro").any { it in haystack } -> TxCategory.TRAVEL
-            listOf("upi", "neft", "imps", "raast", "easypaisa", "jazzcash", "sadapay", "nayapay", "transferred", "sent to", "received from", "bank").any { it in haystack } -> TxCategory.TRANSFER
+            listOf("zomato", "swiggy", "blinkit", "zepto", "kfc", "mcdonald", "pizza", "cafe", "coffee", "restaurant", "bakery", "burger", "dining", "bigbasket").any { it in haystack } -> TxCategory.FOOD
+            listOf("amazon", "flipkart", "myntra", "ajio", "dmart", "reliance", "mart", "store", "shop", "mall", "nike", "grocery", "supermarket").any { it in haystack } -> TxCategory.SHOPPING
+            listOf("electric", "bescom", "tata power", "bill", "water", "gas", "internet", "wifi", "broadband", "airtel", "jio", "vi ", "bsnl", "recharge", "mobile", "postpaid", "autopay", "netflix", "rent").any { it in haystack } -> TxCategory.BILLS
+            listOf("uber", "ola", "rapido", "indrive", "fuel", "petrol", "hpcl", "bpcl", "iocl", "shell", "irctc", "flight", "airline", "train", "bus", "ticket", "fastag", "toll", "metro").any { it in haystack } -> TxCategory.TRAVEL
+            listOf("upi", "neft", "imps", "rtgs", "gpay", "google pay", "phonepe", "paytm", "bhim", "amazon pay", "atm", "pos", "transferred", "sent to", "received from", "bank", "sbi", "hdfc", "icici", "axis", "kotak", "pnb", "bob", "canara", "indusind", "idfc", "yes bank").any { it in haystack } -> TxCategory.TRANSFER
             else -> TxCategory.OTHER
         }
     }
@@ -210,7 +252,7 @@ object SmsExpenseParser {
             .groupingBy { it.currency }
             .eachCount()
             .maxByOrNull { it.value }
-            ?.key ?: "Rs"
+            ?.key ?: "INR"
 
         val income = transactions.filter { it.type == TxType.INCOME }.sumOf { it.amount }
         val expense = transactions.filter { it.type == TxType.EXPENSE }.sumOf { it.amount }

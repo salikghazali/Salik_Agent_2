@@ -398,6 +398,7 @@ fun SettingsScreen(
                                         onSelectTimeout = viewModel::setLiveIdleTimeout,
                                         onSelectTtsModel = viewModel::setTtsModel,
                                         onSelectSpeechLanguage = viewModel::setSpeechLanguage,
+                                        onToggleAutoSpeakReplies = viewModel::setAutoSpeakReplies,
                                         resolveApiKey = viewModel::getActiveGeminiApiKey
                                     )
                                 }

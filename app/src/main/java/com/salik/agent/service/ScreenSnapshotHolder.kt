@@ -14,7 +14,8 @@ data class ScreenElement(
     val clickable: Boolean,
     val editable: Boolean,
     val scrollable: Boolean,
-    val password: Boolean
+    val password: Boolean,
+    val focused: Boolean = false
 ) {
     val label: String
         get() = when {
@@ -30,6 +31,7 @@ data class ScreenElement(
             if (editable) add("edit")
             if (scrollable) add("scroll")
             if (password) add("PASSWORD")
+            if (focused) add("focused")
         }.joinToString(",")
         val flagsPart = if (flags.isNotEmpty()) " [$flags]" else ""
         return "#$id $label (${bounds.centerX()},${bounds.centerY()})$flagsPart"
@@ -115,7 +117,8 @@ object ScreenSnapshotHolder {
                         clickable = node.isClickable,
                         editable = node.isEditable,
                         scrollable = node.isScrollable,
-                        password = isPassword
+                        password = isPassword,
+                        focused = node.isFocused
                     )
                 )
                 if (text.isNotEmpty() && !isPassword) textParts.add(text.take(80))

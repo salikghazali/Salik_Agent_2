@@ -25,15 +25,18 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ScheduledJobEntity::class,
         ScheduleRunEntity::class,
         CustomModelEntity::class,
-        WorkflowMacroEntity::class
+        WorkflowMacroEntity::class,
+        TelegramMessageEntity::class,
+        TelegramTaskEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class SalikDatabase : RoomDatabase() {
     abstract fun chatDao(): ChatDao
     abstract fun agentDao(): AgentDao
     abstract fun workspaceDao(): WorkspaceDao
+    abstract fun telegramDao(): TelegramDao
 
     companion object {
         private const val DB_NAME = "salik_agent.db"
@@ -235,6 +238,49 @@ abstract class SalikDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `telegram_messages` (
+                        `id` TEXT NOT NULL,
+                        `telegramChatId` TEXT NOT NULL,
+                        `role` TEXT NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `attachmentPath` TEXT,
+                        `attachmentMime` TEXT,
+                        `status` TEXT NOT NULL,
+                        `createdAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_telegram_messages_telegramChatId_createdAtMs` ON `telegram_messages` (`telegramChatId`, `createdAtMs`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `telegram_tasks` (
+                        `id` TEXT NOT NULL,
+                        `telegramChatId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `stepCurrent` INTEGER NOT NULL,
+                        `stepTotal` INTEGER NOT NULL,
+                        `stepDetail` TEXT NOT NULL,
+                        `outputFilePath` TEXT,
+                        `outputSummary` TEXT,
+                        `updatedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_telegram_tasks_telegramChatId_updatedAtMs` ON `telegram_tasks` (`telegramChatId`, `updatedAtMs`)"
+                )
+            }
+        }
+
         @Volatile
         private var instance: SalikDatabase? = null
 
@@ -245,7 +291,13 @@ abstract class SalikDatabase : RoomDatabase() {
                     SalikDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6
+                    )
                     .build()
                     .also { instance = it }
             }

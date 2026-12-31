@@ -322,25 +322,26 @@ class AutonomousPhoneTaskRunner(
         }
         recordStep("Verify Foreground", StepStatus.VERIFIED, "Foreground verified: ${openedSnap.packageName}", onStepProgress)
 
-        // Step 3: Tap Search or New Chat
+        // Step 3: Tap Search or "Ask Meta AI or Search"
         checkCancelled()
         val searchBtn = findSearchControl(openedSnap)
         if (searchBtn != null) {
             driver.tapElement(searchBtn)
             recordStep("Tap Search", StepStatus.DISPATCHED, "Tapped '${searchBtn.label}'.", onStepProgress)
-            driver.waitMs(350L)
+            driver.waitMs(700L)
         }
 
-        // Step 4: Focus input & type recipient
+        // Step 4: Re-read screen, pick newly focused editable EditText & type ONLY cleanRecipient
         checkCancelled()
         var currentSnap = driver.readSnapshot() ?: openedSnap
-        val searchField = currentSnap.elements.firstOrNull { it.editable }
+        val searchField = currentSnap.elements.firstOrNull { it.focused && it.editable }
+            ?: currentSnap.elements.firstOrNull { it.editable }
         val typedRecipient = driver.typeText(searchField, cleanRecipient)
         if (!typedRecipient) {
             recordStep("Type Recipient", StepStatus.FAILED, "Could not enter '$cleanRecipient' in WhatsApp search.", onStepProgress)
             return finish(StepStatus.PARTIAL, "Opened WhatsApp, but could not type recipient '$cleanRecipient'.")
         }
-        driver.waitMs(400L)
+        driver.waitMs(800L)
         currentSnap = waitForSnapshotCondition(timeoutMs = 2_500L) { snap ->
             snap.combinedText.contains(cleanRecipient, ignoreCase = true)
         } ?: driver.readSnapshot() ?: currentSnap
@@ -672,6 +673,7 @@ class AutonomousPhoneTaskRunner(
     private fun isSearchControlLabel(label: String): Boolean {
         val l = label.lowercase(Locale.ROOT)
         return l.contains("search") || l.contains("new chat") ||
+            l.contains("ask meta ai") || l.contains("meta ai") ||
             l.contains("تلاش") || l.contains("خوجیں") || l.contains("खोज")
     }
 
@@ -794,6 +796,25 @@ object PhoneIntentParser {
 
     private fun extractWhatsAppArgs(raw: String): Pair<String, String>? {
         val normalized = normalizeShorthand(raw)
+
+        // Pattern 0: "Open WhatsApp search <contact> and/aur send msg/message <message>"
+        val searchAndSend = Regex(
+            "(?:search|find|dhoondo|talaash)\\s+([A-Za-z0-9\\u0600-\\u06FF\\u0900-\\u097F ]+?)\\s+(?:and|aur|,|then)\\s*(?:send|bhejo|bhej|write|likho|type)?\\s*(?:message|msg|text|sms)?\\s*[:\\-]?\\s*(.+)",
+            RegexOption.IGNORE_CASE
+        )
+        searchAndSend.find(normalized)?.let { m ->
+            val rec = m.groupValues[1]
+                .replace(Regex("(?i)\\b(for|contact|chat|ko|on|in|whatsapp)\\b"), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            val msg = m.groupValues[2]
+                .replace(Regex("(?i)^(send|bhejo|bhej|message|msg|text|saying|that)\\s+"), "")
+                .trim()
+                .trim('"', '\'')
+            if (rec.isNotEmpty() && !rec.equals("whatsapp", ignoreCase = true) && msg.isNotEmpty()) {
+                return rec to msg
+            }
+        }
 
         // Pattern 1: ... to/ko <recipient> '<message>' / "<message>"
         val quoted = Regex(

@@ -67,7 +67,7 @@ object ThinkTagParser {
         val trimmedSummary = partialReasoning.take(600)
         return when {
             before.isNotEmpty() && trimmedSummary.isNotEmpty() -> "$before\n\n(Reasoning preview): $trimmedSummary"
-            trimmedSummary.isNotEmpty() -> "Thinking (partial — try a shorter prompt or Qwen 2.5 0.5B):\n$trimmedSummary"
+            trimmedSummary.isNotEmpty() -> "Thinking (partial, try a shorter prompt or Qwen 2.5 0.5B):\n$trimmedSummary"
             else -> before
         }
     }
@@ -91,14 +91,25 @@ object ThinkTagParser {
     fun recommendedThreadCount(availableCores: Int = Runtime.getRuntime().availableProcessors()): Int =
         (availableCores / 2).coerceIn(2, 4)
 
+    fun recommendedMinRamMb(fileSizeBytes: Long): Long = when {
+        fileSizeBytes > 1_200L * 1024L * 1024L -> 950L   // 1.5B Q8
+        fileSizeBytes > 500L * 1024L * 1024L -> 750L     // 1B / 1.5B Q4
+        else -> 450L                                      // 0.5B / 270M compact
+    }
+
     fun recommendedMaxTokens(availableRamMb: Long): Int = when {
         availableRamMb >= 2_500L -> 2048
         availableRamMb >= 1_400L -> 1536
         else -> 1024
     }
 
+    fun recommendedMaxNewTokens(availableRamMb: Long): Int = when {
+        availableRamMb >= 1_400L -> 512
+        else -> 384
+    }
+
     const val DEFAULT_SYSTEM_PROMPT =
-        "You are Salik, a helpful concise AI assistant fluent in English, Urdu, Roman Urdu, and Hindi."
+        "You are Salik, a helpful concise AI assistant. Mirror the user's exact language and script (Urdu script, Roman Urdu, Hindi Devanagari, or English). Never use em dashes or divider lines."
 }
 
 /**
@@ -172,23 +183,18 @@ class LocalLlmClient(
         modelLabel: String,
         prompt: String
     ): Flow<LlmStreamEvent> = callbackFlow {
+        System.gc()
         val availRamMb = LocalModelCatalog.availableRamMb(appContext)
-        val minRequiredMb = when {
-            modelFile.length() > 1_200L * 1024L * 1024L -> 1_300L
-            modelFile.length() > 450L * 1024L * 1024L -> 800L
-            else -> 500L
-        }
-        if (availRamMb in 1 until minRequiredMb && loadedModelPath != modelFile.absolutePath) {
+        val minRequiredMb = ThinkTagParser.recommendedMinRamMb(modelFile.length())
+        val isLowRamWarning = availRamMb in 1 until minRequiredMb && loadedModelPath != modelFile.absolutePath
+        if (isLowRamWarning) {
             trySend(
                 LlmStreamEvent.Delta(
-                    text = "Low available RAM (${availRamMb} MB free; ~${minRequiredMb} MB recommended for ${modelFile.name}). Close background apps, switch to Qwen 2.5 0.5B Instruct, or use a free cloud model in Settings.",
+                    text = "Running in low-RAM mode (${availRamMb} MB free, context clamped to 1024). Tip: switch to Qwen 2.5 0.5B (Fast) if slow.\n\n",
                     model = modelLabel,
                     providerLabel = PROVIDER_LABEL
                 )
             )
-            trySend(LlmStreamEvent.Completed(modelLabel, PROVIDER_LABEL))
-            close()
-            return@callbackFlow
         }
 
         val maxTokens = ThinkTagParser.recommendedMaxTokens(availRamMb)
@@ -196,14 +202,26 @@ class LocalLlmClient(
             withContext(inferenceDispatcher) {
                 ensureEngineLoaded(appContext, modelFile.absolutePath, maxTokens)
             }
-        } catch (err: Throwable) {
+        } catch (err: OutOfMemoryError) {
             trySend(
                 LlmStreamEvent.Delta(
-                    text = "Local engine failed to load ${modelFile.name}: ${err.message ?: "incompatible file or low memory"}. Try Qwen 2.5 0.5B / Gemma 3 1B IT (.task) or switch to a cloud provider in Services.",
+                    text = "Out of memory while loading ${modelFile.name}. Tap 'Switch to Qwen 0.5B (Fast)' in Chat or Settings → AI Models & API Keys.",
                     model = modelLabel,
                     providerLabel = PROVIDER_LABEL
                 )
             )
+            trySend(LlmStreamEvent.Completed(modelLabel, PROVIDER_LABEL))
+            close()
+            return@callbackFlow
+        } catch (err: Throwable) {
+            val isOomMsg = err.message?.contains("memory", ignoreCase = true) == true ||
+                err.message?.contains("oom", ignoreCase = true) == true
+            val msg = if (isOomMsg) {
+                "Out of memory loading ${modelFile.name}. Switch to Qwen 2.5 0.5B (Fast) for smooth offline replies."
+            } else {
+                "Local engine failed to load ${modelFile.name}: ${err.message ?: "incompatible file or low memory"}. Try Qwen 2.5 0.5B / Gemma 3 1B IT (.task)."
+            }
+            trySend(LlmStreamEvent.Delta(text = msg, model = modelLabel, providerLabel = PROVIDER_LABEL))
             trySend(LlmStreamEvent.Completed(modelLabel, PROVIDER_LABEL))
             close()
             return@callbackFlow
@@ -220,7 +238,7 @@ class LocalLlmClient(
         } catch (err: Throwable) {
             trySend(
                 LlmStreamEvent.Delta(
-                    text = "Unable to start offline session (${err.message}). Close other apps or pick a smaller model.",
+                    text = "Unable to start offline session (${err.message}). Close other apps or pick Qwen 2.5 0.5B (Fast).",
                     model = modelLabel,
                     providerLabel = PROVIDER_LABEL
                 )
@@ -232,7 +250,7 @@ class LocalLlmClient(
 
         activeSessionRef.set(session)
         val threadCap = ThinkTagParser.recommendedThreadCount()
-        val providerTag = "On-Device · $activeBackendLabel · ${threadCap}T"
+        val providerTag = "Offline · On-Device ($activeBackendLabel · ${threadCap}T)"
         val rawBuffer = StringBuilder()
         var lastEmitted = ""
         try {
@@ -241,10 +259,25 @@ class LocalLlmClient(
                 session.generateResponseAsync { partialResult, done ->
                     if (!partialResult.isNullOrEmpty()) {
                         rawBuffer.append(partialResult)
-                        val cleaned = ThinkTagParser.stripStopTokens(partialResult)
-                        if (cleaned.isNotEmpty() && !rawBuffer.toString().startsWith("<think>")) {
-                            lastEmitted += cleaned
-                            trySend(LlmStreamEvent.Delta(cleaned, modelLabel, providerTag))
+                        val currentRaw = rawBuffer.toString()
+                        val openIdx = currentRaw.indexOf("<think>")
+                        val closeIdx = if (openIdx >= 0) currentRaw.indexOf("</think>", openIdx + 7) else -1
+                        val canStream = openIdx < 0 || closeIdx >= 0
+                        if (canStream) {
+                            val extractedSoFar = ThinkTagParser.extractReply(currentRaw)
+                            if (extractedSoFar.length > lastEmitted.length && extractedSoFar.startsWith(lastEmitted)) {
+                                val delta = extractedSoFar.substring(lastEmitted.length)
+                                if (delta.isNotEmpty()) {
+                                    lastEmitted = extractedSoFar
+                                    trySend(LlmStreamEvent.Delta(delta, modelLabel, providerTag))
+                                }
+                            } else if (openIdx < 0) {
+                                val cleaned = ThinkTagParser.stripStopTokens(partialResult)
+                                if (cleaned.isNotEmpty()) {
+                                    lastEmitted += cleaned
+                                    trySend(LlmStreamEvent.Delta(cleaned, modelLabel, providerTag))
+                                }
+                            }
                         }
                     }
                     if (done) {
@@ -254,7 +287,7 @@ class LocalLlmClient(
                                 "Model completed without visible text (raw tokens exhausted). Try a shorter question or switch to Qwen 2.5 0.5B Instruct."
                             }
                             trySend(LlmStreamEvent.Delta(output, modelLabel, providerTag))
-                        } else if (finalExtracted.length > lastEmitted.length) {
+                        } else if (finalExtracted.length > lastEmitted.length && finalExtracted.startsWith(lastEmitted)) {
                             val suffix = finalExtracted.removePrefix(lastEmitted)
                             if (suffix.isNotEmpty()) {
                                 trySend(LlmStreamEvent.Delta(suffix, modelLabel, providerTag))

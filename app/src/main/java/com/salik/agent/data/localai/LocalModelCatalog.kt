@@ -52,27 +52,26 @@ object LocalModelCatalog {
         LocalModelSpec(
             id = "qwen2.5-1.5b-instruct",
             modelKey = "${LOCAL_MODEL_PREFIX}qwen2.5-1.5b-instruct",
-            displayName = "Qwen 2.5 1.5B Instruct",
+            displayName = "Qwen 2.5 1.5B Instruct (High RAM)",
             family = "LiteRT-LM · Q8 Multilingual",
             fileName = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
             downloadUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
             approxSizeMb = 1650L,
-            minRamGb = 4,
+            minRamGb = 6,
             isMediaPipeNative = true,
-            summary = "Fast multilingual Urdu, Hindi, and English offline chat on-device.",
-            isDefaultRecommended = true
+            summary = "Optional high-RAM Q8 multilingual model (auto-clamped to 1024 ctx on <1.4 GB free RAM)."
         ),
         LocalModelSpec(
             id = "gemma-3-1b-it",
             modelKey = "${LOCAL_MODEL_PREFIX}gemma-3-1b-it",
-            displayName = "Gemma 3 1B IT (MediaPipe)",
+            displayName = "Gemma 3 1B IT (Compact Q4)",
             family = "Google AI Edge · Int4",
             fileName = "gemma3-1b-it-int4.task",
             downloadUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.task",
             approxSizeMb = 555L,
             minRamGb = 4,
             isMediaPipeNative = true,
-            summary = "Ultra-fast compact Google AI Edge .task model for 4GB+ RAM phones."
+            summary = "Compact 4-bit Google AI Edge .task model for 4GB+ RAM phones (~555 MB)."
         ),
         LocalModelSpec(
             id = "gemma-3n-e2b-it",
@@ -91,13 +90,14 @@ object LocalModelCatalog {
             id = "qwen2.5-0.5b-instruct",
             modelKey = "${LOCAL_MODEL_PREFIX}qwen2.5-0.5b-instruct",
             displayName = "Qwen 2.5 0.5B Instruct (Fast)",
-            family = "LiteRT / MediaPipe · Ultra-Light",
+            family = "LiteRT / MediaPipe · Compact Default",
             fileName = "Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv4096.task",
             downloadUrl = "https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct/resolve/main/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv4096.task",
             approxSizeMb = 480L,
             minRamGb = 3,
             isMediaPipeNative = true,
-            summary = "Fastest multilingual offline model for low-RAM devices (3GB+ RAM)."
+            summary = "Fastest compact offline model for Urdu, Hindi, and English (~480 MB, low RAM).",
+            isDefaultRecommended = true
         ),
         LocalModelSpec(
             id = "functiongemma-270m",

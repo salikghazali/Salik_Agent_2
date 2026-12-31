@@ -2,7 +2,12 @@ package com.salik.agent.core.export
 
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import com.salik.agent.core.text.MessageFormatter
 import java.io.OutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -17,7 +22,7 @@ enum class ExportFormat(val extension: String, val mimeType: String, val label: 
 
 /**
  * Generates real, standards-compliant PDF, HTML, DOCX, XLSX, and PPTX documents
- * using Android PdfDocument and pure Kotlin OpenXML ZIP packaging (zero extra bloat).
+ * using Android PdfDocument (with RTL Urdu & Devanagari font shaping) and pure Kotlin OpenXML ZIP packaging.
  */
 object DocumentExporter {
 
@@ -25,44 +30,140 @@ object DocumentExporter {
         format: ExportFormat,
         title: String,
         body: String,
-        outputStream: OutputStream
+        outputStream: OutputStream,
+        typeface: Typeface? = null
     ) {
+        val cleanTitle = MessageFormatter.cleanPlainText(title)
+        val cleanBody = MessageFormatter.cleanPlainText(body)
         when (format) {
-            ExportFormat.PDF -> writePdf(title, body, outputStream)
-            ExportFormat.HTML -> writeHtml(title, body, outputStream)
-            ExportFormat.DOCX -> writeDocx(title, body, outputStream)
-            ExportFormat.XLSX -> writeXlsx(title, body, outputStream)
-            ExportFormat.PPTX -> writePptx(title, body, outputStream)
+            ExportFormat.PDF -> writePdf(cleanTitle, cleanBody, outputStream, typeface)
+            ExportFormat.HTML -> writeHtml(cleanTitle, cleanBody, outputStream)
+            ExportFormat.DOCX -> writeDocx(cleanTitle, cleanBody, outputStream)
+            ExportFormat.XLSX -> writeXlsx(cleanTitle, cleanBody, outputStream)
+            ExportFormat.PPTX -> writePptx(cleanTitle, cleanBody, outputStream)
         }
     }
 
-    private fun writePdf(title: String, body: String, out: OutputStream) {
+    fun containsRtlScript(text: String): Boolean = text.any { ch ->
+        ch in '\u0600'..'\u06FF' || ch in '\u0750'..'\u077F' || ch in '\uFB50'..'\uFDFF' || ch in '\uFE70'..'\uFEFF'
+    }
+
+    fun containsDevanagariScript(text: String): Boolean = text.any { ch ->
+        ch in '\u0900'..'\u097F'
+    }
+
+    private fun writePdf(title: String, body: String, out: OutputStream, typeface: Typeface?) {
         val doc = PdfDocument()
         val pageWidth = 595
         val pageHeight = 842
-        val margin = 40f
-        val titlePaint = Paint().apply { color = Color.BLACK; textSize = 18f; isFakeBoldText = true; isAntiAlias = true }
-        val bodyPaint = Paint().apply { color = Color.DKGRAY; textSize = 11f; isAntiAlias = true }
+        val margin = 42f
+        val contentWidth = (pageWidth - margin * 2).toInt()
+        val isRtl = containsRtlScript(title) || containsRtlScript(body)
 
-        val lines = wrapLines(body, maxChars = 78)
-        var pageNum = 1
-        var lineIdx = 0
-        while (lineIdx < lines.size || pageNum == 1) {
-            val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
-            val canvas = page.canvas
-            var y = 60f
-            if (pageNum == 1) {
-                canvas.drawText(title.take(64), margin, y, titlePaint)
-                y += 30f
+        val titlePaint = TextPaint().apply {
+            color = Color.parseColor("#111827")
+            textSize = if (isRtl) 20f else 18f
+            isFakeBoldText = true
+            isAntiAlias = true
+            if (typeface != null) this.typeface = typeface
+        }
+        val bodyPaint = TextPaint().apply {
+            color = Color.parseColor("#1F2937")
+            textSize = if (isRtl) 13.5f else 11.5f
+            isAntiAlias = true
+            if (typeface != null) this.typeface = typeface
+        }
+        val footerPaint = Paint().apply {
+            color = Color.parseColor("#6B7280")
+            textSize = 9f
+            isAntiAlias = true
+        }
+
+        val usedStaticLayout = runCatching {
+            val alignment = if (isRtl) Layout.Alignment.ALIGN_OPPOSITE else Layout.Alignment.ALIGN_NORMAL
+            val titleLayout = StaticLayout.Builder
+                .obtain(title.ifBlank { "Salik Document" }, 0, title.ifBlank { "Salik Document" }.length, titlePaint, contentWidth)
+                .setAlignment(alignment)
+                .setLineSpacing(2f, if (isRtl) 1.35f else 1.15f)
+                .build()
+
+            val bodyText = body.ifBlank { " " }
+            val bodyLayout = StaticLayout.Builder
+                .obtain(bodyText, 0, bodyText.length, bodyPaint, contentWidth)
+                .setAlignment(alignment)
+                .setLineSpacing(2f, if (isRtl) 1.45f else 1.25f)
+                .build()
+
+            val bottomLimit = pageHeight - 52f
+            var pageNum = 1
+            var lineIndex = 0
+            val totalLines = bodyLayout.lineCount.coerceAtLeast(1)
+
+            while (lineIndex < totalLines) {
+                val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+                val canvas = page.canvas
+                var y = 46f
+
+                if (pageNum == 1) {
+                    canvas.save()
+                    canvas.translate(margin, y)
+                    titleLayout.draw(canvas)
+                    canvas.restore()
+                    y += titleLayout.height + 10f
+                    val rulePaint = Paint().apply {
+                        color = Color.parseColor("#CBD5E1")
+                        strokeWidth = 1f
+                    }
+                    canvas.drawLine(margin, y, pageWidth - margin, y, rulePaint)
+                    y += 16f
+                }
+
+                val startLineTop = bodyLayout.getLineTop(lineIndex)
+                val availableHeight = (bottomLimit - y).coerceAtLeast(24f)
+                var endLine = lineIndex
+                while (endLine < totalLines) {
+                    val lineBottom = bodyLayout.getLineBottom(endLine) - startLineTop
+                    if (lineBottom > availableHeight && endLine > lineIndex) break
+                    endLine++
+                }
+
+                val clipBottom = y + (bodyLayout.getLineBottom((endLine - 1).coerceAtLeast(lineIndex)) - startLineTop) + 6f
+                canvas.save()
+                canvas.clipRect(margin, y, pageWidth - margin, clipBottom.coerceAtMost(bottomLimit + 8f))
+                canvas.translate(margin, y - startLineTop)
+                bodyLayout.draw(canvas)
+                canvas.restore()
+
+                canvas.drawText("Salik Agent  Page $pageNum", margin, pageHeight - 24f, footerPaint)
+                doc.finishPage(page)
+
+                lineIndex = endLine.coerceAtLeast(lineIndex + 1)
+                pageNum++
             }
-            while (lineIdx < lines.size && y < pageHeight - 50f) {
-                canvas.drawText(lines[lineIdx], margin, y, bodyPaint)
-                y += 16f
-                lineIdx++
+            true
+        }.getOrDefault(false)
+
+        if (!usedStaticLayout) {
+            val lines = wrapLines(body, maxChars = 78)
+            var pageNum = 1
+            var lineIdx = 0
+            while (lineIdx < lines.size || pageNum == 1) {
+                val page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNum).create())
+                val canvas = page.canvas
+                var y = 60f
+                if (pageNum == 1) {
+                    canvas.drawText(title.take(64), margin, y, titlePaint)
+                    y += 30f
+                }
+                while (lineIdx < lines.size && y < pageHeight - 50f) {
+                    canvas.drawText(lines[lineIdx], margin, y, bodyPaint)
+                    y += 16f
+                    lineIdx++
+                }
+                doc.finishPage(page)
+                pageNum++
+                if (lineIdx >= lines.size) break
             }
-            doc.finishPage(page)
-            pageNum++
-            if (lineIdx >= lines.size) break
         }
         doc.writeTo(out)
         doc.close()

@@ -215,8 +215,18 @@ class GeneratePdfTool(private val context: Context) : AgentTool {
             val fileName: String,
             val location: String,
             val sizeBytes: Long,
-            val uriString: String?
+            val uriString: String?,
+            val pdfBytes: ByteArray = ByteArray(0)
         )
+
+        fun resolveTypefaceForText(context: Context, text: String): android.graphics.Typeface? = runCatching {
+            val fontRes = when {
+                DocumentExporter.containsRtlScript(text) -> com.salik.agent.R.font.jameel_noori_nastaleeq
+                DocumentExporter.containsDevanagariScript(text) -> com.salik.agent.R.font.noto_sans_devanagari
+                else -> null
+            }
+            fontRes?.let { androidx.core.content.res.ResourcesCompat.getFont(context, it) }
+        }.getOrNull()
 
         fun savePdfToDownloads(
             context: Context,
@@ -225,7 +235,8 @@ class GeneratePdfTool(private val context: Context) : AgentTool {
             body: String
         ): SavedPdfResult {
             val bytesOut = ByteArrayOutputStream()
-            DocumentExporter.export(ExportFormat.PDF, title, body, bytesOut)
+            val typeface = resolveTypefaceForText(context, "$title\n$body")
+            DocumentExporter.export(ExportFormat.PDF, title, body, bytesOut, typeface = typeface)
             val pdfBytes = bytesOut.toByteArray()
 
             // API 29+ scoped MediaStore Downloads (zero storage permission needed!)
@@ -251,7 +262,8 @@ class GeneratePdfTool(private val context: Context) : AgentTool {
                             fileName = fileName,
                             location = "Downloads/SalikAgent/$fileName",
                             sizeBytes = pdfBytes.size.toLong(),
-                            uriString = uri.toString()
+                            uriString = uri.toString(),
+                            pdfBytes = pdfBytes
                         )
                     }
                 }
@@ -266,7 +278,8 @@ class GeneratePdfTool(private val context: Context) : AgentTool {
                 fileName = fileName,
                 location = file.absolutePath,
                 sizeBytes = pdfBytes.size.toLong(),
-                uriString = Uri.fromFile(file).toString()
+                uriString = Uri.fromFile(file).toString(),
+                pdfBytes = pdfBytes
             )
         }
     }

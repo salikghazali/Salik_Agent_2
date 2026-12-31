@@ -139,24 +139,10 @@ class GeminiTranscribeClient(
             return
         }
 
-        val recorder = runCatching {
-            AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                SAMPLE_RATE_HZ,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                rawMin.coerceAtLeast(3_200) * 2
-            )
-        }.getOrElse { err ->
-            val msg = err.message ?: "Unable to initialize microphone."
-            _uiState.value = TranscribeUiState(state = TranscribeState.ERROR, error = msg)
-            onFallbackNeeded(msg)
-            return
-        }
-
-        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-            runCatching { recorder.release() }
-            val msg = "Microphone permission required for dictation."
+        val bufferSize = maxOf(rawMin, 4_096) * 2
+        val recorder = createAudioRecorderWithFallback(bufferSize)
+        if (recorder == null) {
+            val msg = "Microphone unavailable or permission denied. Check Microphone permission in App Settings."
             _uiState.value = TranscribeUiState(state = TranscribeState.ERROR, error = msg)
             onFallbackNeeded(msg)
             return
@@ -246,8 +232,9 @@ class GeminiTranscribeClient(
 
         if (pcmSnapshot.isEmpty()) {
             _uiState.value = _uiState.value.copy(
-                state = TranscribeState.IDLE,
-                rmsLevel = 0f
+                state = TranscribeState.ERROR,
+                rmsLevel = 0f,
+                error = "No microphone audio captured (0 bytes). Check mic permission or try speaking closer."
             )
             return
         }
@@ -298,16 +285,37 @@ class GeminiTranscribeClient(
         pcm16kBytes: ByteArray,
         apiKey: String,
         speechLanguage: SpeechLanguage
+    ): Result<String> {
+        val wavBytes = buildWavBytesFromPcm16k(pcm16kBytes)
+        return transcribeAudioBytes(
+            audioBytes = wavBytes,
+            mimeType = "audio/wav",
+            apiKey = apiKey,
+            speechLanguage = speechLanguage
+        )
+    }
+
+    /**
+     * Transcribes arbitrary encoded audio (e.g. WAV, Telegram `.ogg`/Opus, MP3, M4A)
+     * directly using Gemini multimodal `inlineData` with Urdu-first language bias.
+     */
+    suspend fun transcribeAudioBytes(
+        audioBytes: ByteArray,
+        mimeType: String,
+        apiKey: String,
+        speechLanguage: SpeechLanguage = SpeechLanguage.AUTO
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val wavBytes = buildWavBytesFromPcm16k(pcm16kBytes)
-            val wavBase64 = Base64.getEncoder().encodeToString(wavBytes)
-            val payload = buildBatchTranscribeRequestJson(wavBase64, speechLanguage).toString()
+            if (audioBytes.isEmpty()) throw IllegalArgumentException("Audio payload is empty.")
+            val cleanKey = apiKey.trim()
+            if (cleanKey.isEmpty()) throw IllegalStateException("No Gemini API key configured.")
+            val audioBase64 = Base64.getEncoder().encodeToString(audioBytes)
+            val payload = buildBatchTranscribeRequestJson(audioBase64, speechLanguage, mimeType).toString()
 
-            val candidates = listOf(TRANSCRIBE_BATCH_MODEL, TRANSCRIBE_FALLBACK_MODEL)
+            val candidates = listOf(TRANSCRIBE_FALLBACK_MODEL, TRANSCRIBE_BATCH_MODEL)
             var lastError = "Transcription failed"
             for (modelId in candidates) {
-                val url = buildGenerateContentUrl(modelId, apiKey)
+                val url = buildGenerateContentUrl(modelId, cleanKey)
                 val req = Request.Builder()
                     .url(url)
                     .post(payload.toRequestBody(JSON_MEDIA_TYPE))
@@ -325,6 +333,30 @@ class GeminiTranscribeClient(
             }
             throw IllegalStateException(lastError)
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun createAudioRecorderWithFallback(bufferSize: Int): AudioRecord? {
+        val sources = listOf(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.MIC
+        )
+        for (src in sources) {
+            val rec = runCatching {
+                AudioRecord(
+                    src,
+                    SAMPLE_RATE_HZ,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferSize
+                )
+            }.getOrNull() ?: continue
+            if (rec.state == AudioRecord.STATE_INITIALIZED) {
+                return rec
+            }
+            runCatching { rec.release() }
+        }
+        return null
     }
 
     private fun openLiveTranscribeSocket(apiKey: String, speechLanguage: SpeechLanguage) {
@@ -488,13 +520,20 @@ class GeminiTranscribeClient(
         }
 
         fun buildBatchTranscribeRequestJson(
-            wavBase64: String,
-            speechLanguage: SpeechLanguage
+            audioBase64: String,
+            speechLanguage: SpeechLanguage,
+            mimeType: String = "audio/wav"
         ): JSONObject {
+            val languageBias = when (speechLanguage) {
+                SpeechLanguage.AUTO -> "${speechLanguage.promptHint} Primary language is likely Urdu, Hindi, or English (with code-switching). Prefer exact Urdu/Hindi/English transcription rather than mishearing Urdu as another language."
+                SpeechLanguage.URDU -> "${speechLanguage.promptHint} Transcribe accurately in Urdu script (or Roman Urdu if clearly requested)."
+                SpeechLanguage.HINDI -> "${speechLanguage.promptHint} Transcribe accurately in Hindi Devanagari script."
+                else -> speechLanguage.promptHint
+            }
             val prompt = buildString {
                 append("Transcribe the spoken audio verbatim with clean punctuation. ")
                 append("Output ONLY the transcript text with no commentary or quotes. ")
-                append(speechLanguage.promptHint)
+                append(languageBias)
             }
             val parts = JSONArray()
                 .put(JSONObject().put("text", prompt))
@@ -502,8 +541,8 @@ class GeminiTranscribeClient(
                     JSONObject().put(
                         "inlineData",
                         JSONObject()
-                            .put("mimeType", "audio/wav")
-                            .put("data", wavBase64)
+                            .put("mimeType", mimeType)
+                            .put("data", audioBase64)
                     )
                 )
             return JSONObject().put(

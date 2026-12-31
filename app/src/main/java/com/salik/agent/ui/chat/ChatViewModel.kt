@@ -17,11 +17,13 @@ import com.salik.agent.core.agent.PendingConfirmation
 import com.salik.agent.core.agent.PhoneIntentParser
 import com.salik.agent.core.agent.PolicyDecision
 import com.salik.agent.core.agent.PolicyEngine
+import com.salik.agent.core.agent.ResearchPdfPipeline
 import com.salik.agent.core.agent.ToolExecutionContext
 import com.salik.agent.core.agent.ToolRegistry
 import com.salik.agent.core.agent.tools.GeneratePdfTool
 import com.salik.agent.core.agent.tools.ZipInspector
 import com.salik.agent.core.crypto.KeyMasker
+import com.salik.agent.core.text.MessageFormatter
 import com.salik.agent.data.local.KeyVaultRepository
 import com.salik.agent.data.local.SettingsRepository
 import com.salik.agent.data.local.db.ChatRepository
@@ -100,6 +102,9 @@ data class ChatScreenState(
                 !vault.openAiKeyCorrupted
             return hasGemini || hasOpenAi
         }
+
+    val isLocalModelActive: Boolean
+        get() = LocalModelCatalog.isLocalModelKey(preferences.textModel)
 
     val hasConfiguredProvider: Boolean
         get() = true
@@ -345,6 +350,13 @@ class ChatViewModel(
         viewModelScope.launch { settingsRepository.setDictationAutoSend(enabled) }
     }
 
+    fun switchToFastOfflineModel() {
+        viewModelScope.launch {
+            settingsRepository.setTextModel("${LocalModelCatalog.LOCAL_MODEL_PREFIX}qwen2.5-0.5b-instruct")
+            lastError.value = null
+        }
+    }
+
     suspend fun getActiveGeminiApiKey(): String? {
         val vault = keyVaultRepository.vaultFlow.first()
         val eligible = vault.geminiKeys.filter { it.enabled && it.status == KeyHealthStatus.READY }
@@ -436,11 +448,20 @@ class ChatViewModel(
             !it.isImage && (it.displayName.endsWith(".zip", ignoreCase = true) ||
                 it.mimeType.contains("zip", ignoreCase = true))
         }
-        val asksForPdf = rawText.contains("pdf", ignoreCase = true) || rawText.contains("پی ڈی ایف") || rawText.contains("पीडीएफ")
+        val asksForPdf = ResearchPdfPipeline.isPdfRequest(rawText)
         if (zipAttachment != null && asksForPdf && appContext != null) {
             launchZipToPdfWorkflow(
                 zipAttachment = zipAttachment,
                 userPrompt = displayPrompt,
+                ctx = appContext
+            )
+            return
+        }
+
+        // Route general PDF / report requests immediately through the real 3-step pipeline
+        if (asksForPdf && currentAttachments.isEmpty() && appContext != null) {
+            launchResearchPdfWorkflow(
+                userRequest = rawText,
                 ctx = appContext
             )
             return
@@ -648,10 +669,11 @@ class ChatViewModel(
                     )
                 }
                 emit("4. [VERIFIED] PDF saved: ${saved.location} (${saved.sizeBytes} bytes).")
+                val cardToken = ResearchPdfPipeline.encodePdfCard(saved.fileName, saved.location, saved.uriString)
                 chatRepository.updateMessage(
                     id = assistantMsgId,
                     conversationId = conversationId,
-                    content = steps.joinToString("\n") + "\n\nReady to open or share from your Downloads/SalikAgent folder.",
+                    content = steps.joinToString("\n") + "\n\nReady to open or share from your Downloads/SalikAgent folder.\n$cardToken",
                     status = MessageEntity.STATUS_COMPLETE,
                     modelUsed = "File/PDF Engine",
                     providerLabel = "Salik On-Device"
@@ -667,6 +689,97 @@ class ChatViewModel(
                         content = steps.joinToString("\n") + "\n\nFailed: $safeErr",
                         status = MessageEntity.STATUS_FAILED,
                         modelUsed = "File/PDF Engine",
+                        providerLabel = "Salik On-Device",
+                        errorMessage = safeErr
+                    )
+                }
+            } finally {
+                isStreaming.value = false
+                streamJob = null
+            }
+        }
+    }
+
+    private fun launchResearchPdfWorkflow(
+        userRequest: String,
+        ctx: Context
+    ) {
+        failoverAlert.value = null
+        lastError.value = null
+        isStreaming.value = true
+        SalikMoodController.setState(RobotState.EXECUTING)
+
+        streamJob = viewModelScope.launch {
+            var conversationId = activeConversationId.value
+            var assistantMsgId = ""
+            val steps = mutableListOf<String>()
+            try {
+                if (conversationId == null) {
+                    val created = chatRepository.createConversation(userRequest)
+                    conversationId = created.id
+                    activeConversationId.value = created.id
+                }
+                chatRepository.addUserMessage(conversationId, userRequest)
+                val msg = chatRepository.createStreamingModelMessage(
+                    conversationId = conversationId,
+                    modelUsed = "Research PDF Pipeline",
+                    providerLabel = "Salik On-Device"
+                )
+                assistantMsgId = msg.id
+
+                val pipeline = ResearchPdfPipeline(context = ctx, failoverRouter = failoverRouter)
+                val result = pipeline.run(userRequest) { step, total, detail ->
+                    steps.add("Step $step/$total: $detail")
+                    val cid = conversationId
+                    if (cid != null) {
+                        chatRepository.updateMessage(
+                            id = assistantMsgId,
+                            conversationId = cid,
+                            content = steps.joinToString("\n"),
+                            status = MessageEntity.STATUS_STREAMING,
+                            modelUsed = "Research PDF Pipeline",
+                            providerLabel = "Salik On-Device"
+                        )
+                    }
+                }
+                val cardToken = ResearchPdfPipeline.encodePdfCard(result.fileName, result.location, result.uriString)
+                val finalBody = buildString {
+                    append("PDF created: ").append(result.fileName)
+                    append(" (").append((result.sizeBytes / 1024L).coerceAtLeast(1L)).append(" KB)\n")
+                    append("Saved to: ").append(result.location).append("\n\n")
+                    append(MessageFormatter.cleanPlainText(result.summary))
+                    append("\n").append(cardToken)
+                }
+                chatRepository.updateMessage(
+                    id = assistantMsgId,
+                    conversationId = conversationId,
+                    content = finalBody,
+                    status = MessageEntity.STATUS_COMPLETE,
+                    modelUsed = "Research PDF Pipeline",
+                    providerLabel = "Salik On-Device"
+                )
+                SalikMoodController.setTemporaryState(RobotState.SUCCESS, RobotState.IDLE, durationMs = 2_000L)
+            } catch (_: CancellationException) {
+                if (conversationId != null && assistantMsgId.isNotEmpty()) {
+                    chatRepository.updateMessage(
+                        id = assistantMsgId,
+                        conversationId = conversationId,
+                        content = steps.joinToString("\n").ifBlank { "PDF task cancelled." },
+                        status = MessageEntity.STATUS_CANCELLED,
+                        modelUsed = "Research PDF Pipeline",
+                        providerLabel = "Salik On-Device"
+                    )
+                }
+            } catch (err: Throwable) {
+                val safeErr = KeyMasker.redactSecrets(err.message ?: "PDF generation failed")
+                lastError.value = safeErr
+                if (conversationId != null && assistantMsgId.isNotEmpty()) {
+                    chatRepository.updateMessage(
+                        id = assistantMsgId,
+                        conversationId = conversationId,
+                        content = steps.joinToString("\n") + "\n\nFailed: $safeErr",
+                        status = MessageEntity.STATUS_FAILED,
+                        modelUsed = "Research PDF Pipeline",
                         providerLabel = "Salik On-Device",
                         errorMessage = safeErr
                     )
@@ -1003,7 +1116,7 @@ class ChatViewModel(
         private const val STREAM_PERSIST_INTERVAL_MS = 120L
         private const val MAX_TOOL_ROUNDS = 15
         private const val DEFAULT_SYSTEM_INSTRUCTION =
-            "Prefer concise, well-structured answers with clear units and verified tool outputs."
+            "Prefer concise, well-structured answers with clear units and verified tool outputs. Strictly mirror the exact language and script of the user's message. Never use em dashes, en dashes, or horizontal divider lines (---)."
 
         fun resolveEffectiveMode(prompt: String, selected: AgentIntelligenceMode): AgentIntelligenceMode {
             if (selected != AgentIntelligenceMode.AUTO) return selected

@@ -7,19 +7,27 @@ import android.content.IntentFilter
 import android.os.BatteryManager
 import com.salik.agent.core.agent.AgentRuntime
 import com.salik.agent.core.agent.PromptDataBoundary
+import com.salik.agent.core.agent.ResearchPdfPipeline
 import com.salik.agent.core.agent.SensitiveScreenDetector
 import com.salik.agent.core.crypto.KeyMasker
+import com.salik.agent.core.text.MessageFormatter
 import com.salik.agent.data.local.KeyVaultRepository
 import com.salik.agent.data.local.SettingsRepository
 import com.salik.agent.data.local.db.ChatRepository
-import com.salik.agent.data.local.db.MessageEntity
+import com.salik.agent.data.local.db.TelegramRepository
+import com.salik.agent.data.local.db.TelegramTaskEntity
 import com.salik.agent.data.localai.LocalModelCatalog
+import com.salik.agent.data.model.KeyHealthStatus
+import com.salik.agent.data.model.SpeechLanguage
 import com.salik.agent.data.model.UserPreferences
 import com.salik.agent.data.remote.ChatTurn
 import com.salik.agent.data.remote.LlmFailoverRouter
 import com.salik.agent.data.remote.LlmStreamEvent
 import com.salik.agent.service.ScreenSnapshotHolder
+import com.salik.agent.service.live.GeminiTranscribeClient
+import com.salik.agent.service.live.GeminiTtsEngine
 import com.salik.agent.service.notifications.SalikNotificationListenerService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -93,10 +101,16 @@ class TelegramBridge(
     private val failoverRouter: LlmFailoverRouter? = null,
     private val api: TelegramApi = TelegramApi(),
     private val approvalTokens: ApprovalTokenManager = ApprovalTokenManager(),
-    private val autonomousRunner: com.salik.agent.core.agent.AutonomousPhoneTaskRunner? = null
+    private val autonomousRunner: com.salik.agent.core.agent.AutonomousPhoneTaskRunner? = null,
+    private val telegramRepository: TelegramRepository? = null,
+    private val geminiTranscribeClient: GeminiTranscribeClient? = null,
+    private val geminiTtsEngine: GeminiTtsEngine? = null,
+    private val researchPdfPipeline: ResearchPdfPipeline? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollJob: Job? = null
+    @Volatile
+    private var activeTaskJob: Job? = null
     private val logIdSeq = AtomicLong(1L)
     private val lastProgressEditMs = AtomicLong(0L)
     @Volatile
@@ -441,7 +455,9 @@ class TelegramBridge(
         // Check for Voice Note / Photo / Document media attachments
         val voice = message.optJSONObject("voice") ?: message.optJSONObject("audio")
         if (voice != null) {
-            handleIncomingMedia(token, chatId, messageId, voice.optString("file_id"), "voice note (.ogg)", message.optString("caption"))
+            val fileId = voice.optString("file_id")
+            val mime = voice.optString("mime_type", "audio/ogg").ifBlank { "audio/ogg" }
+            handleIncomingVoiceNote(token, chatId, messageId, fileId, mime, message.optString("caption"))
             return
         }
         val photos = message.optJSONArray("photo")
@@ -473,31 +489,53 @@ class TelegramBridge(
         val safeText = KeyMasker.redactOtpCodes(rawText)
         appendLog("IN", safeText.take(80))
 
-        // 3. Built-in instant slash commands
+        routeTextCommand(
+            token = token,
+            chatId = chatId,
+            messageId = messageId,
+            safeText = safeText,
+            replyWithVoice = wantsVoiceReply(safeText.lowercase())
+        )
+    }
+
+    private fun routeTextCommand(
+        token: String,
+        chatId: String,
+        messageId: Long,
+        safeText: String,
+        replyWithVoice: Boolean
+    ) {
         val lower = safeText.lowercase()
         when {
             lower == "/start" || lower == "/help" -> {
                 api.sendLongMessage(token, chatId, HELP_TEXT)
                 return
             }
-            lower == "/stop" || lower == "stop" -> {
+            lower == "/stop" || lower == "stop" || lower == "ruk jao" || lower == "روکو" -> {
+                activeTaskJob?.cancel()
+                activeTaskJob = null
                 agentRuntime.cancelAllJobs()
                 autonomousRunner?.cancel()
                 lastPendingAutonomousGoal = null
                 approvalTokens.clearAll()
-                api.sendMessage(token, chatId, "Stopped. All active tasks and pending approvals cleared.")
+                scope.launch { telegramRepository?.cancelRunningTasks(chatId) }
+                api.sendMessage(token, chatId, "Stopped. Active tasks, PDF jobs, and pending approvals cleared.")
                 appendLog("SYS", "Owner triggered /stop")
                 return
             }
             lower == "/new" -> {
                 scope.launch {
-                    chatRepository?.deleteConversation(TELEGRAM_CONVERSATION_ID)
+                    telegramRepository?.clearChat(chatId)
                 }
-                api.sendMessage(token, chatId, "Started a fresh Telegram conversation.")
+                api.sendMessage(token, chatId, "Started a fresh Telegram conversation (In-App Chat untouched).")
                 return
             }
-            lower == "/status" -> {
-                api.sendLongMessage(token, chatId, buildStatusReport())
+            isStatusQuery(lower) -> {
+                scope.launch {
+                    val report = buildStatusReport(chatId)
+                    api.sendLongMessage(token, chatId, report)
+                    if (replyWithVoice) maybeSendVoiceReply(token, chatId, report)
+                }
                 return
             }
             lower == "/notifications" -> {
@@ -526,7 +564,7 @@ class TelegramBridge(
                             .put(JSONArray().put(JSONObject().put("text", "Gemini Helium (Balanced)").put("callback_data", "model:${UserPreferences.DEFAULT_BALANCED_MODEL}")))
                             .put(JSONArray().put(JSONObject().put("text", "Gemini 4 Neon (Reasoning)").put("callback_data", "model:${UserPreferences.DEFAULT_PRO_MODEL}")))
                             .put(JSONArray().put(JSONObject().put("text", "Gemini 4 Carbon (Deep)").put("callback_data", "model:${UserPreferences.DEFAULT_CARBON_MODEL}")))
-                            .put(JSONArray().put(JSONObject().put("text", "DeepSeek R1 (Offline)").put("callback_data", "model:${LocalModelCatalog.LOCAL_MODEL_PREFIX}deepseek-r1-distill-qwen-1.5b")))
+                            .put(JSONArray().put(JSONObject().put("text", "Qwen 2.5 0.5B (Fast Offline)").put("callback_data", "model:${LocalModelCatalog.LOCAL_MODEL_PREFIX}qwen2.5-0.5b-instruct")))
                     )
                     api.sendMessage(token, chatId, "Active model: $active\nChoose a model below:", keyboard)
                 }
@@ -534,11 +572,106 @@ class TelegramBridge(
             }
         }
 
-        // 4. Dual-mode routing: Remote Android phone control vs Natural AI chat
+        // Real 3-step PDF generation pipeline (Research -> Draft -> RTL-safe PDF -> sendDocument)
+        if (ResearchPdfPipeline.isPdfRequest(safeText)) {
+            handlePdfPipeline(token, chatId, messageId, safeText, replyWithVoice)
+            return
+        }
+
+        // Dual-mode routing: Remote Android phone control vs Natural AI chat
         if (isRemoteControlRequest(lower)) {
             handleRemoteControl(token, chatId, messageId, safeText)
         } else {
-            handleNaturalChat(token, chatId, safeText)
+            handleNaturalChat(token, chatId, safeText, replyWithVoice)
+        }
+    }
+
+    private fun handlePdfPipeline(
+        token: String,
+        chatId: String,
+        messageId: Long,
+        safeText: String,
+        replyWithVoice: Boolean
+    ) {
+        if (messageId > 0L) api.react(token, chatId, messageId, "👍")
+        api.sendChatAction(token, chatId, "upload_document")
+        val pipeline = researchPdfPipeline ?: context?.let {
+            ResearchPdfPipeline(context = it, failoverRouter = failoverRouter)
+        }
+        if (pipeline == null) {
+            api.sendMessage(token, chatId, "PDF engine unavailable right now.")
+            return
+        }
+        val progressMsgId = api.sendMessage(
+            token,
+            chatId,
+            "Step 1/3: Starting research for your PDF...\nSend /stop anytime to cancel."
+        ).messageId
+
+        activeTaskJob?.cancel()
+        activeTaskJob = scope.launch {
+            val tgRepo = telegramRepository
+            tgRepo?.appendMessage(chatId, "user", safeText)
+            var taskRecord = tgRepo?.startTask(
+                telegramChatId = chatId,
+                title = "PDF: ${ResearchPdfPipeline.extractTopic(safeText)}",
+                stepTotal = 3,
+                initialDetail = "Researching topic on the web..."
+            )
+            try {
+                val result = pipeline.run(safeText) { step, total, detail ->
+                    taskRecord = taskRecord?.let { tgRepo?.updateTaskStep(it, step, detail) }
+                    if (progressMsgId > 0L) {
+                        api.editMessageText(
+                            token,
+                            chatId,
+                            progressMsgId,
+                            "Step $step/$total: $detail\nSend /stop to cancel."
+                        )
+                    }
+                    api.sendChatAction(token, chatId, "upload_document")
+                }
+
+                val uploaded = if (result.pdfBytes.isNotEmpty()) {
+                    api.sendDocument(
+                        token = token,
+                        chatId = chatId,
+                        filename = result.fileName,
+                        bytes = result.pdfBytes,
+                        caption = "${result.title}\n${result.summary.take(200)}"
+                    )
+                } else {
+                    false
+                }
+
+                val doneMsg = if (uploaded) {
+                    "PDF ready and uploaded: ${result.fileName} (${result.sizeBytes / 1024} KB).\nSaved on phone: ${result.location}"
+                } else {
+                    "PDF generated on phone: ${result.fileName} (${result.sizeBytes / 1024} KB) at ${result.location}."
+                }
+                if (progressMsgId > 0L) {
+                    api.editMessageText(token, chatId, progressMsgId, doneMsg)
+                } else {
+                    api.sendMessage(token, chatId, doneMsg)
+                }
+                taskRecord?.let { tgRepo?.completeTask(it, doneMsg, result.location) }
+                tgRepo?.appendMessage(chatId, "model", doneMsg, attachmentPath = result.location, attachmentMime = "application/pdf")
+                if (replyWithVoice) maybeSendVoiceReply(token, chatId, "PDF ready: ${result.title}")
+                appendLog("OUT", "Uploaded PDF: ${result.fileName}")
+            } catch (_: CancellationException) {
+                taskRecord?.let { tgRepo?.cancelRunningTasks(chatId, "PDF job cancelled via /stop") }
+                if (progressMsgId > 0L) {
+                    api.editMessageText(token, chatId, progressMsgId, "PDF task cancelled.")
+                }
+            } catch (err: Throwable) {
+                val errMsg = "PDF generation failed: ${KeyMasker.redactSecrets(err.message ?: "error")}"
+                taskRecord?.let { tgRepo?.failTask(it, errMsg) }
+                if (progressMsgId > 0L) {
+                    api.editMessageText(token, chatId, progressMsgId, errMsg)
+                } else {
+                    api.sendMessage(token, chatId, errMsg)
+                }
+            }
         }
     }
 
@@ -633,7 +766,12 @@ class TelegramBridge(
         appendLog("OUT", "Remote task $taskId queued")
     }
 
-    private fun handleNaturalChat(token: String, chatId: String, safeText: String) {
+    private fun handleNaturalChat(
+        token: String,
+        chatId: String,
+        safeText: String,
+        replyWithVoice: Boolean = false
+    ) {
         api.sendChatAction(token, chatId, "typing")
         val router = failoverRouter
         if (router == null) {
@@ -642,57 +780,143 @@ class TelegramBridge(
         }
         scope.launch {
             val prefs = settingsRepository?.preferencesFlow?.first() ?: UserPreferences()
-            val convoRepo = chatRepository
-            if (convoRepo != null) {
-                convoRepo.ensureConversation(TELEGRAM_CONVERSATION_ID, "Telegram Chat")
-                convoRepo.addUserMessage(TELEGRAM_CONVERSATION_ID, safeText)
-            }
-            val system = "You are ${prefs.assistantName}, replying privately to the verified phone owner on Telegram. " +
-                "Auto-match the exact language and script (Urdu script -> Urdu, Roman Urdu -> Roman Urdu, Hindi Devanagari -> Hindi, English -> English). " +
-                "Be concise and conversational."
+            val tgRepo = telegramRepository
+            val recentHistory = tgRepo?.getRecentMessagesChronological(chatId, limit = 20)
+                .orEmpty()
+                .map { msg -> ChatTurn(role = if (msg.role == "model") "model" else "user", text = msg.content) }
+            tgRepo?.appendMessage(chatId, "user", safeText)
+
+            val activeTask = tgRepo?.getActiveTask(chatId)
+            val taskContext = activeTask?.let {
+                " Active Telegram task: ${it.title} (Step ${it.stepCurrent}/${it.stepTotal}: ${it.stepDetail})."
+            }.orEmpty()
+
+            val system = "You are ${prefs.assistantName}, replying privately to the verified phone owner on Telegram.$taskContext " +
+                "STRICT LANGUAGE RULE: Mirror the exact language and script of the user's message " +
+                "(Urdu Nastaleeq script -> Urdu script, Roman Urdu -> Roman Urdu, Hindi Devanagari -> Hindi, English -> English). " +
+                "Never use em dashes, en dashes, markdown hashtags (#), or divider lines (---). Be concise, helpful, and natural."
+
+            val historyTurns = (recentHistory + ChatTurn(role = "user", text = safeText)).takeLast(20)
             val sb = StringBuilder()
-            var modelUsed = prefs.textModel
-            var providerUsed = "Salik"
             runCatching {
                 router.streamChat(
                     systemInstruction = system,
-                    history = listOf(ChatTurn(role = "user", text = safeText))
+                    history = historyTurns
                 ).collect { event ->
                     when (event) {
-                        is LlmStreamEvent.Delta -> {
-                            sb.append(event.text)
-                            modelUsed = event.model
-                            providerUsed = event.providerLabel
-                        }
-                        is LlmStreamEvent.Completed -> {
-                            modelUsed = event.model
-                            providerUsed = event.providerLabel
-                        }
+                        is LlmStreamEvent.Delta -> sb.append(event.text)
+                        is LlmStreamEvent.Completed -> Unit
                         is LlmStreamEvent.FailoverNotice -> Unit
                     }
                 }
             }.onSuccess {
-                val reply = sb.toString().ifBlank { "Done." }
+                val reply = MessageFormatter.cleanPlainText(sb.toString()).ifBlank { "Done." }
                 api.sendLongMessage(token, chatId, reply)
-                if (convoRepo != null) {
-                    val modelMsg = convoRepo.createStreamingModelMessage(
-                        conversationId = TELEGRAM_CONVERSATION_ID,
-                        modelUsed = modelUsed,
-                        providerLabel = providerUsed
-                    )
-                    convoRepo.updateMessage(
-                        id = modelMsg.id,
-                        conversationId = TELEGRAM_CONVERSATION_ID,
-                        content = reply,
-                        status = MessageEntity.STATUS_COMPLETE,
-                        modelUsed = modelUsed,
-                        providerLabel = providerUsed
-                    )
+                tgRepo?.appendMessage(chatId, "model", reply)
+                if (replyWithVoice) {
+                    maybeSendVoiceReply(token, chatId, reply)
                 }
                 appendLog("OUT", "AI reply (${reply.length} chars)")
             }.onFailure { err ->
                 api.sendMessage(token, chatId, "Could not reply: ${KeyMasker.redactSecrets(err.message ?: "error")}")
             }
+        }
+    }
+
+    private fun handleIncomingVoiceNote(
+        token: String,
+        chatId: String,
+        messageId: Long,
+        fileId: String,
+        mimeType: String,
+        caption: String
+    ) {
+        if (messageId > 0L) api.react(token, chatId, messageId, "👍")
+        api.sendChatAction(token, chatId, "typing")
+        scope.launch {
+            val bytesRes = api.getFile(token, fileId).mapCatching { path ->
+                api.downloadFile(token, path).getOrThrow()
+            }
+            bytesRes.onSuccess { audioBytes ->
+                val activeKey = resolveActiveGeminiKey()
+                val transcriber = geminiTranscribeClient
+                if (activeKey.isNullOrBlank() || transcriber == null) {
+                    api.sendMessage(
+                        token,
+                        chatId,
+                        "Voice note received (${audioBytes.size / 1024} KB), but no Gemini API key is active for auto-transcription."
+                    )
+                    return@onSuccess
+                }
+                val detectedMime = if (mimeType.contains("opus", true) || mimeType.contains("ogg", true)) "audio/ogg" else mimeType
+                val transcriptRes = transcriber.transcribeAudioBytes(
+                    audioBytes = audioBytes,
+                    mimeType = detectedMime,
+                    apiKey = activeKey,
+                    speechLanguage = SpeechLanguage.AUTO
+                )
+                transcriptRes.fold(
+                    onSuccess = { rawTranscript ->
+                        val transcript = MessageFormatter.cleanPlainText(KeyMasker.redactOtpCodes(rawTranscript))
+                        if (transcript.isBlank()) {
+                            api.sendMessage(token, chatId, "Could not hear clear speech in that voice note.")
+                            return@fold
+                        }
+                        api.sendMessage(token, chatId, "Suna: $transcript")
+                        appendLog("IN", "Voice: ${transcript.take(60)}")
+                        val combined = if (caption.isNotBlank()) "$transcript ($caption)" else transcript
+                        routeTextCommand(
+                            token = token,
+                            chatId = chatId,
+                            messageId = messageId,
+                            safeText = combined,
+                            replyWithVoice = true
+                        )
+                    },
+                    onFailure = { err ->
+                        api.sendMessage(
+                            token,
+                            chatId,
+                            "Voice note transcription failed: ${KeyMasker.redactSecrets(err.message ?: "error")}"
+                        )
+                    }
+                )
+            }.onFailure { err ->
+                api.sendMessage(token, chatId, "Voice download failed: ${err.message}")
+            }
+        }
+    }
+
+    private suspend fun maybeSendVoiceReply(token: String, chatId: String, replyText: String) {
+        val tts = geminiTtsEngine ?: return
+        val apiKey = resolveActiveGeminiKey() ?: return
+        val prefs = settingsRepository?.preferencesFlow?.first() ?: UserPreferences()
+        val spokenText = MessageFormatter.toPlainReadable(replyText).take(450)
+        if (spokenText.isBlank()) return
+        api.sendChatAction(token, chatId, "record_voice")
+        tts.synthesizeAudio(
+            text = spokenText,
+            voiceName = prefs.liveVoiceName,
+            modelId = prefs.ttsModel,
+            apiKey = apiKey
+        ).onSuccess { decoded ->
+            val wavBytes = buildWavBytes(decoded.pcmBytes, decoded.sampleRateHz)
+            api.sendVoiceOrAudio(
+                token = token,
+                chatId = chatId,
+                filename = "salik_reply.wav",
+                bytes = wavBytes,
+                mimeType = "audio/wav"
+            )
+            appendLog("OUT", "Sent voice reply (${prefs.liveVoiceName})")
+        }
+    }
+
+    private suspend fun resolveActiveGeminiKey(): String? {
+        val vault = keyVaultRepository.vaultFlow.first()
+        val eligible = vault.geminiKeys.filter { it.enabled && it.status == KeyHealthStatus.READY }
+        return eligible.firstNotNullOfOrNull { entry ->
+            keyVaultRepository.getDecryptedGeminiKey(entry.id).getOrNull()?.takeIf { it.isNotBlank() }
         }
     }
 
@@ -730,7 +954,7 @@ class TelegramBridge(
         }
     }
 
-    private fun buildStatusReport(): String {
+    private suspend fun buildStatusReport(chatId: String): String {
         val ctx = context
         val battery = if (ctx != null) {
             val intent = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -745,13 +969,29 @@ class TelegramBridge(
             am?.getMemoryInfo(mi)
             "${mi.availMem / (1024 * 1024)} MB free / ${mi.totalMem / (1024 * 1024 * 1024)} GB"
         } ?: "unknown"
+
+        val activeTask = telegramRepository?.getActiveTask(chatId)
+        val latestTask = activeTask ?: telegramRepository?.getLatestTask(chatId)
+        val taskSection = when {
+            activeTask != null ->
+                "Active Task: ${activeTask.title}\nStep ${activeTask.stepCurrent}/${activeTask.stepTotal}: ${activeTask.stepDetail}"
+            latestTask != null -> {
+                val base = "Last Task (${latestTask.status}): ${latestTask.title}"
+                val summary = latestTask.outputSummary?.take(220).orEmpty()
+                if (summary.isNotBlank()) "$base\n$summary" else base
+            }
+            else -> "Tasks: No active background task right now."
+        }
+
         return """
             Salik Agent Status
-            Battery: $battery
-            Free Storage: $storageMb MB
-            RAM: $ramInfo
-            Reasoning: ${_state.value.reasoningMode.label}
-            Tool Progress: ${if (_state.value.showToolProgress) "ON" else "OFF"}
+            $taskSection
+
+            Device:
+            • Battery: $battery
+            • Free Storage: $storageMb MB
+            • RAM: $ramInfo
+            • Reasoning: ${_state.value.reasoningMode.label}
         """.trimIndent()
     }
 
@@ -804,6 +1044,59 @@ class TelegramBridge(
 
         fun isRemoteControlRequest(lowerText: String): Boolean =
             REMOTE_KEYWORDS.any { lowerText.contains(it) }
+
+        fun isStatusQuery(lowerText: String): Boolean =
+            lowerText == "/status" ||
+                lowerText == "status" ||
+                lowerText.contains("kya hua") ||
+                lowerText.contains("kia hua") ||
+                lowerText.contains("what happened") ||
+                lowerText.contains("task status") ||
+                lowerText.contains("کیا ہوا") ||
+                lowerText.contains("क्या हुआ")
+
+        fun wantsVoiceReply(lowerText: String): Boolean =
+            lowerText.contains("voice mein") ||
+                lowerText.contains("voice me") ||
+                lowerText.contains("bol kar") ||
+                lowerText.contains("bolkar") ||
+                lowerText.contains("awaz mein") ||
+                lowerText.contains("audio reply") ||
+                lowerText.contains("reply in voice") ||
+                lowerText.contains("آواز میں") ||
+                lowerText.contains("بول کر") ||
+                lowerText.contains("आवाज़ में") ||
+                lowerText.contains("बोलकर")
+
+        fun buildWavBytes(pcmBytes: ByteArray, sampleRate: Int): ByteArray {
+            val channels = 1
+            val bitsPerSample = 16
+            val byteRate = sampleRate * channels * bitsPerSample / 8
+            val blockAlign = channels * bitsPerSample / 8
+            val dataSize = pcmBytes.size
+            val chunkSize = 36 + dataSize
+            val out = ByteArray(44 + dataSize)
+            out[0] = 'R'.code.toByte(); out[1] = 'I'.code.toByte()
+            out[2] = 'F'.code.toByte(); out[3] = 'F'.code.toByte()
+            out[4] = (chunkSize and 0xFF).toByte(); out[5] = ((chunkSize shr 8) and 0xFF).toByte()
+            out[6] = ((chunkSize shr 16) and 0xFF).toByte(); out[7] = ((chunkSize shr 24) and 0xFF).toByte()
+            out[8] = 'W'.code.toByte(); out[9] = 'A'.code.toByte()
+            out[10] = 'V'.code.toByte(); out[11] = 'E'.code.toByte()
+            out[12] = 'f'.code.toByte(); out[13] = 'm'.code.toByte()
+            out[14] = 't'.code.toByte(); out[15] = ' '.code.toByte()
+            out[16] = 16; out[20] = 1; out[22] = channels.toByte()
+            out[24] = (sampleRate and 0xFF).toByte(); out[25] = ((sampleRate shr 8) and 0xFF).toByte()
+            out[26] = ((sampleRate shr 16) and 0xFF).toByte(); out[27] = ((sampleRate shr 24) and 0xFF).toByte()
+            out[28] = (byteRate and 0xFF).toByte(); out[29] = ((byteRate shr 8) and 0xFF).toByte()
+            out[30] = ((byteRate shr 16) and 0xFF).toByte(); out[31] = ((byteRate shr 24) and 0xFF).toByte()
+            out[32] = blockAlign.toByte(); out[34] = bitsPerSample.toByte()
+            out[36] = 'd'.code.toByte(); out[37] = 'a'.code.toByte()
+            out[38] = 't'.code.toByte(); out[39] = 'a'.code.toByte()
+            out[40] = (dataSize and 0xFF).toByte(); out[41] = ((dataSize shr 8) and 0xFF).toByte()
+            out[42] = ((dataSize shr 16) and 0xFF).toByte(); out[43] = ((dataSize shr 24) and 0xFF).toByte()
+            System.arraycopy(pcmBytes, 0, out, 44, dataSize)
+            return out
+        }
 
         fun extractPairingChatId(update: JSONObject): String? {
             val message = update.optJSONObject("message") ?: return null

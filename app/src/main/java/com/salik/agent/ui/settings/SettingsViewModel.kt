@@ -142,6 +142,10 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setDictationAutoSend(enabled) }
     }
 
+    fun setAutoSpeakReplies(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setAutoSpeakReplies(enabled) }
+    }
+
     fun setDefaultAudioRoute(route: String) {
         viewModelScope.launch { settingsRepository.setDefaultAudioRoute(route) }
     }

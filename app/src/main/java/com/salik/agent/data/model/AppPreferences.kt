@@ -211,6 +211,7 @@ data class UserPreferences(
     val ttsModel: String = GeminiTtsModel.FAST.modelId,
     val speechLanguage: SpeechLanguage = SpeechLanguage.AUTO,
     val dictationAutoSend: Boolean = false,
+    val autoSpeakReplies: Boolean = false,
     val defaultAudioRoute: String = "SPEAKER",
     val liveIdleTimeout: LiveIdleTimeout = LiveIdleTimeout.FIVE_MIN,
     val openAiEnabled: Boolean = false,

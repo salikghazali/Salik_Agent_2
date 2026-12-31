@@ -409,7 +409,7 @@ fun FinanceDashboardScreen(
                     ) {
                         FinanceStatCard(
                             label = "Income",
-                            amount = "${summary.currency} ${numFmt.format(summary.totalIncome)}",
+                            amount = SmsExpenseParser.formatInr(summary.totalIncome, summary.currency),
                             icon = Icons.AutoMirrored.Outlined.TrendingUp,
                             bgColor = if (glass.isDark) Color(0xFF173428) else PastelMintBg,
                             accent = PastelMintInk,
@@ -417,7 +417,7 @@ fun FinanceDashboardScreen(
                         )
                         FinanceStatCard(
                             label = "Expense",
-                            amount = "${summary.currency} ${numFmt.format(summary.totalExpense)}",
+                            amount = SmsExpenseParser.formatInr(summary.totalExpense, summary.currency),
                             icon = Icons.AutoMirrored.Outlined.TrendingDown,
                             bgColor = if (glass.isDark) Color(0xFF3A1E2D) else PastelPinkBg,
                             accent = PastelPinkInk,
@@ -425,7 +425,7 @@ fun FinanceDashboardScreen(
                         )
                         FinanceStatCard(
                             label = "Net",
-                            amount = "${summary.currency} ${numFmt.format(summary.netBalance)}",
+                            amount = SmsExpenseParser.formatInr(summary.netBalance, summary.currency),
                             icon = Icons.Outlined.AccountBalanceWallet,
                             bgColor = if (glass.isDark) Color(0xFF28234A) else PastelLavenderBg,
                             accent = PastelLavenderInk,
@@ -453,7 +453,7 @@ fun FinanceDashboardScreen(
                                         ) {
                                             Text(cat.label, style = MaterialTheme.typography.labelLarge)
                                             Text(
-                                                "${summary.currency} ${numFmt.format(value)}",
+                                                SmsExpenseParser.formatInr(value, summary.currency),
                                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
                                             )
                                         }
@@ -477,10 +477,10 @@ fun FinanceDashboardScreen(
                     Surface(
                         onClick = {
                             val prompt = "Analyze my ${selectedPeriod.label.lowercase()} finances: " +
-                                "Total Income ${summary.currency} ${numFmt.format(summary.totalIncome)}, " +
-                                "Total Expense ${summary.currency} ${numFmt.format(summary.totalExpense)}, " +
-                                "Net ${summary.currency} ${numFmt.format(summary.netBalance)}. " +
-                                "Categories: ${summary.byCategory.entries.joinToString { "${it.key.label} ${numFmt.format(it.value)}" }}. " +
+                                "Total Income ${SmsExpenseParser.formatInr(summary.totalIncome, summary.currency)}, " +
+                                "Total Expense ${SmsExpenseParser.formatInr(summary.totalExpense, summary.currency)}, " +
+                                "Net ${SmsExpenseParser.formatInr(summary.netBalance, summary.currency)}. " +
+                                "Categories: ${summary.byCategory.entries.joinToString { "${it.key.label} ${SmsExpenseParser.formatInr(it.value, summary.currency)}" }}. " +
                                 "Give 3 practical money-saving tips."
                             onAskSalik(prompt)
                         },
@@ -562,7 +562,7 @@ fun FinanceDashboardScreen(
                                 )
                             }
                             Text(
-                                text = "${if (isIncome) "+" else "-"}${tx.currency} ${numFmt.format(tx.amount)}",
+                                text = "${if (isIncome) "+" else "-"}${SmsExpenseParser.formatInr(tx.amount, tx.currency)}",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = if (isIncome) FreeGreen else PastelPinkInk
                             )
@@ -594,7 +594,7 @@ private fun AddManualTransactionDialog(
     var type by remember { mutableStateOf(TxType.EXPENSE) }
     var amountDraft by remember { mutableStateOf("") }
     var merchantDraft by remember { mutableStateOf("") }
-    var currencyDraft by remember { mutableStateOf("PKR") }
+    var currencyDraft by remember { mutableStateOf("INR") }
     var category by remember { mutableStateOf(TxCategory.FOOD) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
@@ -636,7 +636,7 @@ private fun AddManualTransactionDialog(
                 OutlinedTextField(
                     value = currencyDraft,
                     onValueChange = { currencyDraft = it.take(4).uppercase(Locale.US) },
-                    label = { Text("Currency (PKR, Rs, INR, USD)") },
+                    label = { Text("Currency (INR, ₹, USD)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -668,7 +668,7 @@ private fun AddManualTransactionDialog(
                             id = "manual_${UUID.randomUUID()}",
                             type = type,
                             amount = amount,
-                            currency = currencyDraft.ifBlank { "PKR" },
+                            currency = currencyDraft.ifBlank { "INR" },
                             merchant = merchantDraft.trim().ifBlank { "Manual Entry" },
                             category = category,
                             timestampMs = System.currentTimeMillis(),
@@ -694,10 +694,12 @@ private fun samplePreviewTransactions(): List<ParsedTransaction> {
     val now = System.currentTimeMillis()
     val hour = 60L * 60L * 1000L
     return listOf(
-        ParsedTransaction("sample_1", TxType.INCOME, 65000.0, "PKR", "Monthly Salary", TxCategory.TRANSFER, now - hour * 2, "Sample", "Sample preview entry"),
-        ParsedTransaction("sample_2", TxType.EXPENSE, 4200.0, "PKR", "Utility Bill", TxCategory.BILLS, now - hour * 10, "Sample", "Sample preview entry"),
-        ParsedTransaction("sample_3", TxType.EXPENSE, 1850.0, "PKR", "Grocery Mart", TxCategory.SHOPPING, now - hour * 20, "Sample", "Sample preview entry"),
-        ParsedTransaction("sample_4", TxType.EXPENSE, 950.0, "PKR", "Cafe Lunch", TxCategory.FOOD, now - hour * 28, "Sample", "Sample preview entry")
+        ParsedTransaction("sample_1", TxType.INCOME, 45000.0, "INR", "Monthly Salary", TxCategory.TRANSFER, now - hour * 2, "NEFT", "Sample Indian salary credit"),
+        ParsedTransaction("sample_2", TxType.EXPENSE, 1250.0, "INR", "HDFC UPI Groceries", TxCategory.FOOD, now - hour * 6, "HDFC", "Sample UPI grocery debit"),
+        ParsedTransaction("sample_3", TxType.EXPENSE, 1840.0, "INR", "PhonePe Electricity Bill", TxCategory.BILLS, now - hour * 12, "PhonePe", "Sample utility bill"),
+        ParsedTransaction("sample_4", TxType.EXPENSE, 3000.0, "INR", "SBI ATM Withdrawal", TxCategory.TRANSFER, now - hour * 18, "SBI", "Sample ATM cash withdrawal"),
+        ParsedTransaction("sample_5", TxType.EXPENSE, 299.0, "INR", "Paytm Recharge", TxCategory.BILLS, now - hour * 24, "Paytm", "Sample mobile recharge"),
+        ParsedTransaction("sample_6", TxType.EXPENSE, 2499.0, "INR", "Amazon Pay Shopping", TxCategory.SHOPPING, now - hour * 30, "Amazon Pay", "Sample online purchase")
     )
 }
 

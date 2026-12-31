@@ -95,6 +95,8 @@ class AppGraph(val app: Application) {
         com.salik.agent.data.local.db.MemoryRepository(database.workspaceDao())
     val workflowMacroRepository: com.salik.agent.data.local.db.WorkflowMacroRepository =
         com.salik.agent.data.local.db.WorkflowMacroRepository(database.workspaceDao())
+    val telegramRepository: com.salik.agent.data.local.db.TelegramRepository =
+        com.salik.agent.data.local.db.TelegramRepository(database.telegramDao())
 
     val cooldownTracker: KeyCooldownTracker = KeyCooldownTracker()
 
@@ -111,6 +113,12 @@ class AppGraph(val app: Application) {
         localLlmClient = localLlmClient,
         servicesStore = servicesStore
     )
+
+    val researchPdfPipeline: com.salik.agent.core.agent.ResearchPdfPipeline =
+        com.salik.agent.core.agent.ResearchPdfPipeline(
+            context = app,
+            failoverRouter = failoverRouter
+        )
 
     lateinit var agentRuntime: AgentRuntime
         private set
@@ -255,7 +263,11 @@ class AppGraph(val app: Application) {
         settingsRepository = settingsRepository,
         chatRepository = chatRepository,
         failoverRouter = failoverRouter,
-        autonomousRunner = autonomousRunner
+        autonomousRunner = autonomousRunner,
+        telegramRepository = telegramRepository,
+        geminiTranscribeClient = geminiTranscribeClient,
+        geminiTtsEngine = geminiTtsEngine,
+        researchPdfPipeline = researchPdfPipeline
     )
 }
 

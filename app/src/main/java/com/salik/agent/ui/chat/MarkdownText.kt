@@ -56,7 +56,8 @@ fun MarkdownText(
     textColor: Color = MaterialTheme.colorScheme.onSurface,
     modifier: Modifier = Modifier
 ) {
-    val blocks = remember(markdown) { splitMarkdownBlocks(markdown) }
+    val cleaned = remember(markdown) { com.salik.agent.core.text.MessageFormatter.cleanPlainText(markdown) }
+    val blocks = remember(cleaned) { splitMarkdownBlocks(cleaned) }
 
     Column(
         modifier = modifier.fillMaxWidth(),

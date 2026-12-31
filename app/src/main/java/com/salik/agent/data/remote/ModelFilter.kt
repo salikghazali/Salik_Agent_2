@@ -122,7 +122,7 @@ object ModelFilter {
 
     fun isLiveModelId(rawId: String): Boolean {
         val cleaned = cleanModelId(rawId).lowercase()
-        if (cleaned.isEmpty() || isDeprecatedOrNonChatModel(cleaned)) return false
+        if (cleaned.isEmpty() || cleaned.contains("duplex") || isDeprecatedOrNonChatModel(cleaned)) return false
         return cleaned in VERIFIED_GEMINI_LIVE_MODELS ||
             cleaned.startsWith("gemini-live") ||
             cleaned.endsWith("-live")
@@ -142,6 +142,7 @@ object ModelFilter {
     fun normalizeGeminiLiveModel(raw: String?): String {
         val cleaned = cleanModelId(raw)
         val lower = cleaned.lowercase()
+        if (lower.contains("duplex")) return DEFAULT_GEMINI_LIVE_MODEL
         if (lower in VERIFIED_GEMINI_LIVE_MODELS) return lower
         if (isLiveModelId(lower)) return cleaned
         return DEFAULT_GEMINI_LIVE_MODEL

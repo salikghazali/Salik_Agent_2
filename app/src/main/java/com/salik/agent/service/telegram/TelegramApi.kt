@@ -1,6 +1,7 @@
 package com.salik.agent.service.telegram
 
 import com.salik.agent.core.crypto.KeyMasker
+import com.salik.agent.core.text.MessageFormatter
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -81,11 +82,11 @@ class TelegramApi(
         replyMarkup: JSONObject? = null,
         useHtml: Boolean = true
     ): TelegramSentMessage {
-        val safeText = KeyMasker.redactOtpCodes(text).take(MAX_CHUNK_LEN)
+        val safeText = MessageFormatter.cleanPlainText(KeyMasker.redactOtpCodes(text)).take(MAX_CHUNK_LEN)
         val firstTry = sendMessageInternal(
             token = token,
             chatId = chatId,
-            text = if (useHtml) escapeHtml(safeText) else safeText,
+            text = if (useHtml) MessageFormatter.toTelegramHtml(safeText) else safeText,
             replyMarkup = replyMarkup,
             parseMode = if (useHtml) "HTML" else null
         )
@@ -221,19 +222,54 @@ class TelegramApi(
     }
 
     fun sendDocument(token: String, chatId: String, filename: String, bytes: ByteArray, caption: String): Boolean {
+        val mime = when {
+            filename.endsWith(".pdf", ignoreCase = true) -> "application/pdf"
+            filename.endsWith(".html", ignoreCase = true) -> "text/html"
+            filename.endsWith(".txt", ignoreCase = true) -> "text/plain"
+            else -> "application/octet-stream"
+        }
         val body = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
             .addFormDataPart("chat_id", chatId)
-            .addFormDataPart("caption", KeyMasker.redactOtpCodes(caption).take(900))
+            .addFormDataPart("caption", MessageFormatter.cleanPlainText(KeyMasker.redactOtpCodes(caption)).take(900))
             .addFormDataPart(
                 "document",
                 filename,
-                bytes.toRequestBody("application/octet-stream".toMediaType())
+                bytes.toRequestBody(mime.toMediaType())
             )
             .build()
         val req = Request.Builder()
             .url("https://api.telegram.org/bot$token/sendDocument")
             .post(body)
+            .build()
+        return runCatching { httpClient.newCall(req).execute().use { it.isSuccessful } }.getOrDefault(false)
+    }
+
+    /**
+     * Sends synthesized voice/audio back to the Telegram owner.
+     * Uses `sendVoice` for OGG/Opus and `sendAudio` for WAV/MP3 so playback always works cleanly.
+     */
+    fun sendVoiceOrAudio(
+        token: String,
+        chatId: String,
+        filename: String,
+        bytes: ByteArray,
+        mimeType: String = "audio/wav",
+        caption: String = ""
+    ): Boolean {
+        val isOgg = mimeType.contains("ogg", ignoreCase = true) || filename.endsWith(".ogg", ignoreCase = true)
+        val endpoint = if (isOgg) "sendVoice" else "sendAudio"
+        val fieldName = if (isOgg) "voice" else "audio"
+        val builder = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("chat_id", chatId)
+        if (caption.isNotBlank()) {
+            builder.addFormDataPart("caption", MessageFormatter.cleanPlainText(KeyMasker.redactOtpCodes(caption)).take(900))
+        }
+        builder.addFormDataPart(fieldName, filename, bytes.toRequestBody(mimeType.toMediaType()))
+        val req = Request.Builder()
+            .url("https://api.telegram.org/bot$token/$endpoint")
+            .post(builder.build())
             .build()
         return runCatching { httpClient.newCall(req).execute().use { it.isSuccessful } }.getOrDefault(false)
     }
