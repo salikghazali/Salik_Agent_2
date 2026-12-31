@@ -10,7 +10,9 @@ class ToolRegistry {
     private val tools = linkedMapOf<String, AgentTool>()
 
     fun register(tool: AgentTool) {
-        tools[tool.name] = tool
+        require(tool.name.isNotBlank()) { "Tool name must not be blank" }
+        val previous = tools.putIfAbsent(tool.name, tool)
+        require(previous == null) { "Duplicate tool registration rejected: '${tool.name}'" }
     }
 
     fun registerAll(items: List<AgentTool>) {

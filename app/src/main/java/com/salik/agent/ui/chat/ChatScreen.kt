@@ -23,6 +23,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -75,6 +77,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -108,6 +112,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -169,6 +174,15 @@ fun ChatScreen(
     var showPlusSheet by remember { mutableStateOf(false) }
 
     val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val showError: (String) -> Unit = remember(coroutineScope, snackbarHostState) {
+        { message ->
+            coroutineScope.launch {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(message)
+            }
+        }
+    }
     val appGraph = remember(context) { (context.applicationContext as? SalikApp)?.appGraph }
     val transcribeClient = remember(appGraph) { appGraph?.geminiTranscribeClient ?: GeminiTranscribeClient() }
     val transcribeState by transcribeClient.uiState.collectAsStateWithLifecycle()
@@ -225,12 +239,21 @@ fun ChatScreen(
         }
     }
 
-    fun startOfflineSpeechFallback(speechLang: SpeechLanguage, appLang: AppLanguage) {
+    fun startOfflineSpeechFallback(
+        speechLang: SpeechLanguage,
+        appLang: AppLanguage,
+        fallbackReason: String? = null
+    ) {
         activeTranscribeMode = "offline"
+        isDictating = false
+        dictationRms = 0f
         val available = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
         if (!available) {
             runCatching { fallbackSpeechLauncher.launch(buildDictationIntent(speechLang, appLang)) }
-                .onFailure { dictationHint = "Speech-to-text unavailable on this device." }
+                .onFailure {
+                    dictationHint = fallbackReason?.takeIf { reason -> reason.isNotBlank() }
+                        ?: "Speech-to-text unavailable on this device."
+                }
             return
         }
         val rec = speechRecognizer ?: runCatching {
@@ -321,9 +344,11 @@ fun ChatScreen(
                         dictationRms = 0f
                         handleDictatedResult(transcript)
                     },
-                    onFallbackNeeded = {
+                    onFallbackNeeded = { reason ->
                         mainHandler.post {
-                            startOfflineSpeechFallback(speechLang, lang)
+                            isDictating = false
+                            dictationRms = 0f
+                            startOfflineSpeechFallback(speechLang, lang, reason)
                         }
                     }
                 )
@@ -469,6 +494,7 @@ fun ChatScreen(
             )
         }.onFailure {
             runCatching { imageFallbackLauncher.launch("image/*") }
+                .onFailure { showError("Unable to open gallery on this device.") }
         }
     }
 
@@ -480,10 +506,12 @@ fun ChatScreen(
                     "text/*",
                     "application/msword",
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    "audio/*",
-                    "*/*"
+                    "audio/*"
                 )
             )
+        }.onFailure {
+            runCatching { docPickerLauncher.launch(arrayOf("*/*")) }
+                .onFailure { showError("No file picker app available on this device.") }
         }
     }
 
@@ -748,25 +776,9 @@ fun ChatScreen(
                                     }
                                 },
                                 onOpenPdf = { meta ->
-                                    val parsedUri = meta.uriString.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
-                                    val targetUri = when {
-                                        parsedUri == null -> null
-                                        parsedUri.scheme == "file" -> parsedUri.path?.let { path ->
-                                            runCatching {
-                                                com.salik.agent.core.agent.tools.GeneratePdfTool.fileToContentUri(
-                                                    context,
-                                                    java.io.File(path)
-                                                )
-                                            }.getOrNull()
-                                        }
-                                        else -> parsedUri
-                                    }
+                                    val targetUri = resolvePdfContentUri(context, meta.uriString)
                                     if (targetUri == null) {
-                                        android.widget.Toast.makeText(
-                                            context,
-                                            "PDF file is unavailable on this device.",
-                                            android.widget.Toast.LENGTH_SHORT
-                                        ).show()
+                                        showError("PDF file is unavailable on this device.")
                                     } else {
                                         val openIntent = Intent(Intent.ACTION_VIEW).apply {
                                             setDataAndType(targetUri, "application/pdf")
@@ -781,36 +793,19 @@ fun ChatScreen(
                                             runCatching {
                                                 context.startActivity(Intent.createChooser(share, "Open or Share PDF"))
                                             }.onFailure { shareErr ->
-                                                android.widget.Toast.makeText(
-                                                    context,
-                                                    shareErr.message?.takeIf { it.isNotBlank() }?.let { "No PDF viewer available: $it" }
-                                                        ?: "No PDF viewer or share app available.",
-                                                    android.widget.Toast.LENGTH_LONG
-                                                ).show()
+                                                showError(
+                                                    shareErr.message?.takeIf { it.isNotBlank() }
+                                                        ?.let { "No PDF viewer available: $it" }
+                                                        ?: "No PDF viewer or share app available."
+                                                )
                                             }
                                         }
                                     }
                                 },
                                 onSharePdf = { meta ->
-                                    val parsedUri = meta.uriString.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
-                                    val targetUri = when {
-                                        parsedUri == null -> null
-                                        parsedUri.scheme == "file" -> parsedUri.path?.let { path ->
-                                            runCatching {
-                                                com.salik.agent.core.agent.tools.GeneratePdfTool.fileToContentUri(
-                                                    context,
-                                                    java.io.File(path)
-                                                )
-                                            }.getOrNull()
-                                        }
-                                        else -> parsedUri
-                                    }
+                                    val targetUri = resolvePdfContentUri(context, meta.uriString)
                                     if (targetUri == null) {
-                                        android.widget.Toast.makeText(
-                                            context,
-                                            "PDF file is unavailable to share.",
-                                            android.widget.Toast.LENGTH_SHORT
-                                        ).show()
+                                        showError("PDF file is unavailable to share.")
                                     } else {
                                         val share = Intent(Intent.ACTION_SEND).apply {
                                             type = "application/pdf"
@@ -820,12 +815,11 @@ fun ChatScreen(
                                         runCatching {
                                             context.startActivity(Intent.createChooser(share, "Share PDF"))
                                         }.onFailure { err ->
-                                            android.widget.Toast.makeText(
-                                                context,
-                                                err.message?.takeIf { it.isNotBlank() }?.let { "Unable to share PDF: $it" }
-                                                    ?: "No app available to share this PDF.",
-                                                android.widget.Toast.LENGTH_LONG
-                                            ).show()
+                                            showError(
+                                                err.message?.takeIf { it.isNotBlank() }
+                                                    ?.let { "Unable to share PDF: $it" }
+                                                    ?: "No app available to share this PDF."
+                                            )
                                         }
                                     }
                                 },
@@ -837,13 +831,21 @@ fun ChatScreen(
                                     }
                                     runCatching {
                                         context.startActivity(Intent.createChooser(sendIntent, "Share response"))
-                                    }
+                                    }.onFailure { showError("No app available to share this message.") }
                                 },
                                 onRetry = viewModel::retryLastTurn
                             )
                         }
                     }
                 }
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .zIndex(1f)
+                        .testTag("chat_snackbar_host")
+                )
             }
 
             // Pending confirmation gate for autonomous WhatsApp / sensitive actions
@@ -978,6 +980,7 @@ fun ChatScreen(
                             runCatching { context.startActivity(appSettingsIntent) }
                         }
                         else -> runCatching { micPermLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+                            .onFailure { showError("Could not request microphone permission.") }
                     }
                 },
                 showMicSettingsButton = micPermanentlyDenied && !micGranted,
@@ -1018,6 +1021,7 @@ fun ChatScreen(
                 PlusSheetRow(Icons.Outlined.CameraAlt, "Take Photo", "Capture with camera", "plus_camera") {
                     showPlusSheet = false
                     runCatching { cameraPreviewLauncher.launch(null) }
+                        .onFailure { showError("Camera is unavailable on this device.") }
                 }
                 PlusSheetRow(Icons.Outlined.Image, "Pick Image (Gallery)", "Zero-permission Photo Picker", "plus_gallery") {
                     showPlusSheet = false
@@ -1518,8 +1522,25 @@ private fun AuroraMessageRow(
     }
 }
 
+private fun resolvePdfContentUri(context: android.content.Context, uriString: String): Uri? {
+    val parsedUri = uriString.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+    return when {
+        parsedUri == null -> null
+        parsedUri.scheme == "file" -> parsedUri.path?.let { path ->
+            runCatching {
+                com.salik.agent.core.agent.tools.GeneratePdfTool.fileToContentUri(
+                    context,
+                    java.io.File(path)
+                )
+            }.getOrNull()
+        }
+        else -> parsedUri
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AuroraComposerBar(
+internal fun AuroraComposerBar(
     text: String,
     attachments: List<ChatAttachment>,
     isStreaming: Boolean,
@@ -1541,7 +1562,8 @@ private fun AuroraComposerBar(
     onToggleAutoSend: () -> Unit,
     onMicDictateClick: () -> Unit,
     showMicSettingsButton: Boolean = false,
-    onOpenAppSettings: () -> Unit = {}
+    onOpenAppSettings: () -> Unit = {},
+    modifier: Modifier = Modifier
 ) {
     val strings = LocalSalikStrings.current
     val glass = LocalGlassTokens.current
@@ -1550,8 +1572,10 @@ private fun AuroraComposerBar(
     )
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
+            .zIndex(2f)
+            .testTag("chat_composer_bar")
             .padding(horizontal = 14.dp, vertical = 6.dp)
             .background(borderBrush, RoundedCornerShape(26.dp))
             .padding(2.dp)
@@ -1637,81 +1661,92 @@ private fun AuroraComposerBar(
                     }
                 }
 
-                // Inline dictation live waveform bar with Language pill & Auto-Send toggle
+                // Inline dictation live waveform bar with Language pill & Auto-Send toggle (wraps cleanly on 360dp)
                 AnimatedVisibility(visible = isDictating || !dictationHint.isNullOrBlank()) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        if (isDictating) {
-                            AuroraVoiceWaveform(
-                                isActive = true,
-                                audioLevel = dictationRms.coerceAtLeast(0.28f),
-                                barCount = 7,
-                                maxBarHeight = 18.dp,
-                                barWidth = 3.dp
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (isDictating) {
+                                AuroraVoiceWaveform(
+                                    isActive = true,
+                                    audioLevel = dictationRms.coerceAtLeast(0.28f),
+                                    barCount = 7,
+                                    maxBarHeight = 18.dp,
+                                    barWidth = 3.dp
+                                )
+                            }
+                            Text(
+                                text = dictationHint ?: "Listening…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                         }
-                        Text(
-                            text = dictationHint ?: "Listening…",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (showMicSettingsButton) {
-                            OutlinedButton(
-                                onClick = onOpenAppSettings,
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (showMicSettingsButton) {
+                                OutlinedButton(
+                                    onClick = onOpenAppSettings,
+                                    shape = RoundedCornerShape(999.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_open_app_settings")
+                                ) {
+                                    Text("Settings", maxLines = 1, softWrap = false)
+                                }
+                            }
+                            Surface(
+                                onClick = onCycleSpeechLanguage,
                                 shape = RoundedCornerShape(999.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_open_app_settings")
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_lang_chip")
                             ) {
-                                Text("Settings", maxLines = 1, softWrap = false)
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                    Text(
+                                        text = speechLanguage.labelShort,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
-                        }
-                        Surface(
-                            onClick = onCycleSpeechLanguage,
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_lang_chip")
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                                Text(
-                                    text = speechLanguage.labelShort,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                        Surface(
-                            onClick = onToggleAutoSend,
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (dictationAutoSend) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_autosend_chip")
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                                Text(
-                                    text = "Auto-Send",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (dictationAutoSend) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
+                            Surface(
+                                onClick = onToggleAutoSend,
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (dictationAutoSend) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("dictation_autosend_chip")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                    Text(
+                                        text = "Auto-Send",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (dictationAutoSend) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                     }
@@ -1782,6 +1817,7 @@ private fun AuroraComposerBar(
                         color = if (isStreaming) MaterialTheme.colorScheme.error else glass.ctaFill,
                         modifier = Modifier
                             .size(48.dp)
+                            .zIndex(1f)
                             .testTag(if (isStreaming) "chat_stop_button" else "chat_send_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
@@ -1807,7 +1843,13 @@ private fun ComposerCircleIcon(
     highlighted: Boolean,
     onClick: () -> Unit
 ) {
-    IconButton(onClick = onClick, modifier = Modifier.testTag(testTag)) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .size(48.dp)
+            .zIndex(1f)
+            .testTag(testTag)
+    ) {
         Box(
             modifier = Modifier
                 .size(34.dp)

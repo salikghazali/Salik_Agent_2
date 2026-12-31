@@ -254,7 +254,10 @@ fun TaskTimelineCard(
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (task.status == TaskStatus.FAILED.name || task.status == TaskStatus.DONE_UNVERIFIED.name) {
+                    if (task.status == TaskStatus.FAILED.name ||
+                        task.status == TaskStatus.CANCELLED.name ||
+                        task.status == TaskStatus.DONE_UNVERIFIED.name
+                    ) {
                         OutlinedButton(
                             onClick = onResume,
                             modifier = Modifier
@@ -348,6 +351,11 @@ fun TaskStatusPill(statusRaw: String, strings: SalikStrings) {
             strings.tasksStatusFailed,
             MaterialTheme.colorScheme.errorContainer,
             MaterialTheme.colorScheme.onErrorContainer
+        )
+        TaskStatus.CANCELLED.name -> Triple(
+            "Cancelled",
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant
         )
         else -> Triple(
             strings.tasksStatusDoneUnverified,

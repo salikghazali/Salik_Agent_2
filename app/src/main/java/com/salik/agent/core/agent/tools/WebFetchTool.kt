@@ -18,6 +18,7 @@ class WebFetchTool(
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(false)
+        .dns(PrivateNetworkBlocker.safeDns())
         .build()
 ) : AgentTool {
     override val name = "web_fetch"
@@ -33,9 +34,6 @@ class WebFetchTool(
             val rawUrl = args.optString("url").trim()
             val uri = PrivateNetworkBlocker.validatePublicHttpUrl(rawUrl).getOrElse { err ->
                 return@withContext ToolResult(false, false, "Blocked URL: ${err.message}", rawUrl.take(80))
-            }
-            PrivateNetworkBlocker.validateResolvedHost(uri.host).getOrElse { err ->
-                return@withContext ToolResult(false, false, "Blocked host: ${err.message}", uri.host)
             }
             val request = Request.Builder()
                 .url(uri.toString())

@@ -322,20 +322,51 @@ class AutonomousPhoneTaskRunner(
         }
         recordStep("Verify Foreground", StepStatus.VERIFIED, "Foreground verified: ${openedSnap.packageName}", onStepProgress)
 
-        // Step 3: Tap Search or "Ask Meta AI or Search"
+        // Step 3: Require positively identified Search control & verify tap accepted
         checkCancelled()
         val searchBtn = findSearchControl(openedSnap)
-        if (searchBtn != null) {
-            driver.tapElement(searchBtn)
-            recordStep("Tap Search", StepStatus.DISPATCHED, "Tapped '${searchBtn.label}'.", onStepProgress)
-            driver.waitMs(700L)
+        if (searchBtn == null) {
+            recordStep(
+                "Tap Search",
+                StepStatus.FAILED,
+                "Could not positively identify WhatsApp Search button; aborted to avoid typing into the wrong field.",
+                onStepProgress
+            )
+            return finish(StepStatus.FAILED, "Could not find WhatsApp Search safely. Please open the chat manually.")
         }
+        val tappedSearch = driver.tapElement(searchBtn)
+        if (!tappedSearch) {
+            recordStep("Tap Search", StepStatus.FAILED, "Tap on '${searchBtn.label}' was rejected.", onStepProgress)
+            return finish(StepStatus.FAILED, "Could not activate WhatsApp Search. Aborted safely without typing.")
+        }
+        recordStep("Tap Search", StepStatus.DISPATCHED, "Tapped '${searchBtn.label}'.", onStepProgress)
+        driver.waitMs(700L)
 
-        // Step 4: Re-read screen, pick newly focused editable EditText & type ONLY cleanRecipient
+        // Step 4: Wait briefly for WhatsApp search EditText UI to open, verify still in WhatsApp & non-sensitive
         checkCancelled()
-        var currentSnap = driver.readSnapshot() ?: openedSnap
+        var currentSnap = waitForSnapshotCondition(timeoutMs = 2_000L) { snap ->
+            snap.packageName.startsWith("com.whatsapp") && snap.elements.any { it.editable }
+        } ?: driver.readSnapshot()
+        if (currentSnap == null || !currentSnap.packageName.startsWith("com.whatsapp")) {
+            recordStep("Verify Search UI", StepStatus.FAILED, "WhatsApp foreground screen was lost after tapping Search.", onStepProgress)
+            return finish(StepStatus.FAILED, "WhatsApp screen changed unexpectedly after tapping Search. Aborted safely.")
+        }
+        if (SensitiveScreenDetector.isSensitiveScreen(currentSnap.packageName, currentSnap.combinedText, currentSnap.hasPasswordField)) {
+            recordStep("Safety Guardrail", StepStatus.BLOCKED, "Sensitive screen detected before typing recipient.", onStepProgress)
+            return finish(StepStatus.BLOCKED, "Blocked: Sensitive screen detected before typing recipient.")
+        }
         val searchField = currentSnap.elements.firstOrNull { it.focused && it.editable }
+            ?: currentSnap.elements.firstOrNull {
+                it.editable && (it.label.contains("search", ignoreCase = true) ||
+                    it.label.contains("تلاش", ignoreCase = true) ||
+                    it.label.contains("खोज", ignoreCase = true) ||
+                    it.label.isBlank())
+            }
             ?: currentSnap.elements.firstOrNull { it.editable }
+        if (searchField == null) {
+            recordStep("Locate Search Field", StepStatus.FAILED, "No editable search field detected after tapping Search.", onStepProgress)
+            return finish(StepStatus.FAILED, "Search input field did not open. Aborted safely without typing.")
+        }
         val typedRecipient = driver.typeText(searchField, cleanRecipient)
         if (!typedRecipient) {
             recordStep("Type Recipient", StepStatus.FAILED, "Could not enter '$cleanRecipient' in WhatsApp search.", onStepProgress)
@@ -343,11 +374,12 @@ class AutonomousPhoneTaskRunner(
         }
         driver.waitMs(800L)
         currentSnap = waitForSnapshotCondition(timeoutMs = 2_500L) { snap ->
-            snap.combinedText.contains(cleanRecipient, ignoreCase = true)
+            snap.packageName.startsWith("com.whatsapp") &&
+                snap.combinedText.contains(cleanRecipient, ignoreCase = true)
         } ?: driver.readSnapshot() ?: currentSnap
         recordStep("Search Recipient", StepStatus.OBSERVED, "Searched for '$cleanRecipient'.", onStepProgress)
 
-        // Step 5: Match recipient strictly (handle 0 or >1 ambiguous matches!)
+        // Step 5: Match recipient strictly (handle 0 or >1 ambiguous matches!) and verify tap succeeded
         checkCancelled()
         val contactMatches = currentSnap.elements.filter { el ->
             el.clickable && !el.editable &&
@@ -359,7 +391,7 @@ class AutonomousPhoneTaskRunner(
             recordStep("Select Contact", StepStatus.FAILED, "No chat match found for '$cleanRecipient'.", onStepProgress)
             return finish(StepStatus.FAILED, "No WhatsApp contact matched '$cleanRecipient'. Check spelling and try again.")
         }
-        if (contactMatches.size > 1) {
+        val chosen = if (contactMatches.size > 1) {
             val exact = contactMatches.firstOrNull { it.label.equals(cleanRecipient, ignoreCase = true) }
             if (exact == null) {
                 val options = contactMatches.take(5).map { it.label }
@@ -378,27 +410,32 @@ class AutonomousPhoneTaskRunner(
                     )
                 }
             }
-            driver.tapElement(exact)
-            recordStep("Open Chat", StepStatus.DISPATCHED, "Tapped exact match '${exact.label}'.", onStepProgress)
+            exact
         } else {
-            val chosen = contactMatches.first()
-            driver.tapElement(chosen)
-            recordStep("Open Chat", StepStatus.DISPATCHED, "Tapped '${chosen.label}'.", onStepProgress)
+            contactMatches.first()
         }
+        val tappedContact = driver.tapElement(chosen)
+        if (!tappedContact) {
+            recordStep("Open Chat", StepStatus.FAILED, "Tap on contact '${chosen.label}' was rejected.", onStepProgress)
+            return finish(StepStatus.FAILED, "Could not open chat with '${chosen.label}'. Aborted safely.")
+        }
+        recordStep("Open Chat", StepStatus.DISPATCHED, "Tapped '${chosen.label}'.", onStepProgress)
 
-        // Verify chat header opened
+        // Verify chat header opened inside WhatsApp
         val chatSnap = waitForSnapshotCondition(timeoutMs = 2_800L) { snap ->
-            snap.elements.any { it.editable } && snap.combinedText.contains(cleanRecipient, ignoreCase = true)
+            snap.packageName.startsWith("com.whatsapp") &&
+                snap.elements.any { it.editable } &&
+                snap.elements.any { !it.editable && it.label.contains(cleanRecipient, ignoreCase = true) }
         } ?: driver.readSnapshot()
 
         val composer = chatSnap?.elements?.lastOrNull { it.editable }
-        if (chatSnap == null || composer == null) {
-            recordStep("Verify Chat", StepStatus.PARTIAL, "Message composer box not detected.", onStepProgress)
+        if (chatSnap == null || !chatSnap.packageName.startsWith("com.whatsapp") || composer == null) {
+            recordStep("Verify Chat", StepStatus.PARTIAL, "Message composer box not detected inside WhatsApp.", onStepProgress)
             return finish(StepStatus.PARTIAL, "Opened chat candidate for '$cleanRecipient', but could not verify the message box.")
         }
         recordStep("Verify Chat", StepStatus.VERIFIED, "Chat with '$cleanRecipient' open and composer visible.", onStepProgress)
 
-        // Step 6: Focus composer, type exact message & re-read composer postcondition
+        // Step 6: Focus composer, type exact message & re-read ONLY editable composer node postcondition
         checkCancelled()
         val typedMsg = driver.typeText(composer, cleanMessage)
         if (!typedMsg) {
@@ -406,11 +443,11 @@ class AutonomousPhoneTaskRunner(
             return finish(StepStatus.PARTIAL, "Chat opened, but failed to type message text.")
         }
         val typedSnap = waitForSnapshotCondition(timeoutMs = 2_000L) { snap ->
-            snap.elements.any { it.editable && it.label.contains(cleanMessage, ignoreCase = true) } ||
-                snap.combinedText.contains(cleanMessage, ignoreCase = true)
+            snap.packageName.startsWith("com.whatsapp") &&
+                snap.elements.any { it.editable && it.label.contains(cleanMessage, ignoreCase = true) }
         }
         if (typedSnap == null) {
-            recordStep("Verify Composer", StepStatus.PARTIAL, "Message dispatched to input but exact text not re-read.", onStepProgress)
+            recordStep("Verify Composer", StepStatus.PARTIAL, "Message dispatched to input but editable composer text not re-read.", onStepProgress)
             return finish(StepStatus.PARTIAL, "Typed message, but could not verify composer text before sending.")
         }
         recordStep("Verify Composer", StepStatus.VERIFIED, "Exact message staged in composer: \"$cleanMessage\".", onStepProgress)
@@ -440,9 +477,68 @@ class AutonomousPhoneTaskRunner(
             }
         }
 
-        // Step 8: Tap Send once (NEVER blind-retry Send!) & verify sent message bubble
+        // Step 8: Re-verify target package, sensitive-screen safety & staged composer before tapping Send once
+        return sendFromVerifiedWhatsAppSnapshot(
+            snap = typedSnap,
+            cleanRecipient = cleanRecipient,
+            cleanMessage = cleanMessage,
+            onStepProgress = onStepProgress
+        )
+    }
+
+    /**
+     * Must be used whenever resuming after an external approval pause so a fresh
+     * live snapshot is verified (package, non-sensitive, recipient, exact composer text)
+     * immediately before tapping Send once.
+     */
+    suspend fun revalidateAndSendStagedWhatsApp(
+        recipient: String,
+        message: String,
+        onStepProgress: (AutonomousStepLog) -> Unit = {}
+    ): AutonomousRunState {
+        val cleanRecipient = recipient.trim()
+        val cleanMessage = message.trim()
+        val freshSnap = driver.readSnapshot()
+        if (freshSnap == null || !freshSnap.packageName.startsWith("com.whatsapp")) {
+            recordStep("Revalidate Before Send", StepStatus.BLOCKED, "WhatsApp is no longer in the foreground after approval.", onStepProgress)
+            return finish(StepStatus.BLOCKED, "Blocked: Screen changed after approval. Did not send message to $cleanRecipient.")
+        }
+        return sendFromVerifiedWhatsAppSnapshot(
+            snap = freshSnap,
+            cleanRecipient = cleanRecipient,
+            cleanMessage = cleanMessage,
+            onStepProgress = onStepProgress
+        )
+    }
+
+    private suspend fun sendFromVerifiedWhatsAppSnapshot(
+        snap: ScreenSnapshot,
+        cleanRecipient: String,
+        cleanMessage: String,
+        onStepProgress: (AutonomousStepLog) -> Unit
+    ): AutonomousRunState {
         checkCancelled()
-        val sendBtn = typedSnap.elements.firstOrNull { el ->
+        if (!snap.packageName.startsWith("com.whatsapp")) {
+            recordStep("Revalidate Before Send", StepStatus.BLOCKED, "Unexpected foreground app: ${snap.packageName}.", onStepProgress)
+            return finish(StepStatus.BLOCKED, "Blocked: Foreground app changed before sending.")
+        }
+        if (SensitiveScreenDetector.isSensitiveScreen(snap.packageName, snap.combinedText, snap.hasPasswordField)) {
+            recordStep("Safety Guardrail", StepStatus.BLOCKED, "Sensitive screen detected before Send.", onStepProgress)
+            return finish(StepStatus.BLOCKED, "Blocked: Sensitive screen detected right before tapping Send.")
+        }
+        val recipientStillVisible = snap.elements.any { !it.editable && it.label.contains(cleanRecipient, ignoreCase = true) }
+        val composerStillMatches = snap.elements.any { it.editable && it.label.contains(cleanMessage, ignoreCase = true) }
+        if (!recipientStillVisible || !composerStillMatches) {
+            recordStep(
+                "Revalidate Before Send",
+                StepStatus.BLOCKED,
+                "Recipient or staged composer text changed before Send.",
+                onStepProgress
+            )
+            return finish(StepStatus.BLOCKED, "Blocked: Chat or draft changed after approval. Did not tap Send.")
+        }
+
+        val sendBtn = snap.elements.firstOrNull { el ->
             el.clickable && (el.label.equals("Send", ignoreCase = true) ||
                 el.label.contains("Send", ignoreCase = true) ||
                 el.label.contains("بھیجیں") ||
@@ -460,17 +556,18 @@ class AutonomousPhoneTaskRunner(
         recordStep("Tap Send", StepStatus.DISPATCHED, "Tapped Send button once (no blind retry).", onStepProgress)
 
         // Verify postcondition: exact message text appears in non-editable message list bubble
-        val verifiedSnap = waitForSnapshotCondition(timeoutMs = 3_000L) { snap ->
-            snap.elements.any { !it.editable && it.label.contains(cleanMessage, ignoreCase = true) }
+        val verifiedSnap = waitForSnapshotCondition(timeoutMs = 3_000L) { next ->
+            next.packageName.startsWith("com.whatsapp") &&
+                next.elements.any { !it.editable && it.label.contains(cleanMessage, ignoreCase = true) }
         }
         return if (verifiedSnap != null) {
             recordStep(
                 "Verify Sent Bubble",
                 StepStatus.VERIFIED,
-                "Confirmed message visible in chat thread with $cleanRecipient.",
+                "Confirmed message visible in chat thread with $cleanRecipient (delivery/read status depends on WhatsApp).",
                 onStepProgress
             )
-            finish(StepStatus.VERIFIED, "Verified: WhatsApp message sent to $cleanRecipient: \"$cleanMessage\".")
+            finish(StepStatus.VERIFIED, "Verified: Message visible in WhatsApp thread with $cleanRecipient: \"$cleanMessage\".")
         } else {
             recordStep(
                 "Verify Sent Bubble",
@@ -480,7 +577,7 @@ class AutonomousPhoneTaskRunner(
             )
             finish(
                 StepStatus.PARTIAL,
-                "Sent action dispatched to $cleanRecipient, but delivery bubble could not be confirmed automatically (did not retry to avoid duplicates)."
+                "Sent action dispatched to $cleanRecipient, but message bubble could not be confirmed automatically (did not retry to avoid duplicates)."
             )
         }
     }

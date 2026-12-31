@@ -229,7 +229,7 @@ class MasterUpgradeVerificationTest {
 
         // Pass 1: unapproved -> pauses cleanly at NEEDS_CONFIRMATION, never taps Send!
         val unapprovedDriver = FakePhoneDriver(
-            snapshots = ArrayDeque(listOf(homeSnap, homeSnap, searchResultsSnap, chatEmptySnap, chatTypedSnap)),
+            snapshots = ArrayDeque(listOf(homeSnap, searchResultsSnap, searchResultsSnap, chatEmptySnap, chatTypedSnap)),
             fallbackSnapshot = chatTypedSnap
         )
         val unapprovedRunner = AutonomousPhoneTaskRunner(unapprovedDriver)
@@ -241,7 +241,7 @@ class MasterUpgradeVerificationTest {
 
         // Pass 2: approved -> taps Send once and confirms sent bubble -> VERIFIED!
         val approvedDriver = FakePhoneDriver(
-            snapshots = ArrayDeque(listOf(homeSnap, homeSnap, searchResultsSnap, chatEmptySnap, chatTypedSnap, chatSentSnap)),
+            snapshots = ArrayDeque(listOf(homeSnap, searchResultsSnap, searchResultsSnap, chatEmptySnap, chatTypedSnap, chatSentSnap)),
             fallbackSnapshot = chatSentSnap
         )
         val approvedRunner = AutonomousPhoneTaskRunner(approvedDriver)

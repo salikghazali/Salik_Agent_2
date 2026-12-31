@@ -7,11 +7,15 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -158,12 +162,53 @@ class AgentRuntime(
         scope.launch {
             val approval = agentRepository.getApproval(approvalId) ?: return@launch
             if (approval.status != "PENDING") return@launch
-            agentRepository.decideApproval(approvalId, approved)
+            // Atomic compare-and-set prevents double approval / concurrent execution races
+            if (!agentRepository.decideApproval(approvalId, approved)) return@launch
 
             val task = agentRepository.getTask(approval.taskId) ?: return@launch
-            val transcript = JSONArray(task.transcriptJson)
+            val transcript = runCatching {
+                if (task.transcriptJson.isBlank()) JSONArray() else JSONArray(task.transcriptJson)
+            }.getOrElse {
+                agentRepository.recordAudit(
+                    taskId = task.id,
+                    toolName = approval.toolName,
+                    riskTier = RiskTier.HIGH_APPROVAL,
+                    decision = "CORRUPT_TRANSCRIPT",
+                    targetSummary = approval.targetSummary,
+                    rawArgs = approval.argsJson,
+                    rawResult = "Task transcript JSON is corrupt; aborting approval execution."
+                )
+                agentRepository.upsertTask(
+                    task.copy(status = TaskStatus.FAILED.name, lastError = "Corrupt task transcript JSON.")
+                )
+                return@launch
+            }
             val tool = toolRegistry.get(approval.toolName)
-            val args = runCatching { JSONObject(approval.argsJson) }.getOrDefault(JSONObject())
+            val args = runCatching { JSONObject(approval.argsJson) }.getOrElse {
+                val reason = "Corrupt approval arguments JSON; refused to execute tool with empty args."
+                agentRepository.recordAudit(
+                    taskId = task.id,
+                    toolName = approval.toolName,
+                    riskTier = RiskTier.HIGH_APPROVAL,
+                    decision = "CORRUPT_ARGS",
+                    targetSummary = approval.targetSummary,
+                    rawArgs = approval.argsJson,
+                    rawResult = reason
+                )
+                agentRepository.recordStep(
+                    taskId = task.id,
+                    stepIndex = task.stepsUsed + 1,
+                    phase = "APPROVAL",
+                    toolName = approval.toolName,
+                    inputSummary = approval.targetSummary,
+                    outputSummary = reason,
+                    status = TaskStatus.FAILED
+                )
+                agentRepository.upsertTask(
+                    task.copy(status = TaskStatus.FAILED.name, finalSummary = reason, lastError = reason)
+                )
+                return@launch
+            }
 
             if (!approved || tool == null) {
                 val reason = if (!approved) "Owner rejected action." else "Tool unavailable: ${approval.toolName}"
@@ -218,7 +263,12 @@ class AgentRuntime(
                 return@launch
             }
 
-            val result = runCatching { tool.execute(args, ctx) }.getOrElse { err ->
+            val result = try {
+                withTimeout(DEFAULT_TOOL_TIMEOUT_MS) { tool.execute(args, ctx) }
+            } catch (_: TimeoutCancellationException) {
+                ToolResult(false, false, "Tool '${tool.name}' timed out after ${DEFAULT_TOOL_TIMEOUT_MS / 1000}s.")
+            } catch (err: Throwable) {
+                if (err is CancellationException) throw err
                 ToolResult(false, false, KeyMasker.redactSecrets(err.message ?: "Execution failed"))
             }
             agentRepository.recordAudit(
@@ -259,7 +309,8 @@ class AgentRuntime(
             agentRepository.getRunningTasks().forEach { task ->
                 agentRepository.upsertTask(
                     task.copy(
-                        status = TaskStatus.FAILED.name,
+                        status = TaskStatus.CANCELLED.name,
+                        finalSummary = "Cancelled by owner STOP button.",
                         lastError = "Cancelled by owner STOP button."
                     )
                 )
@@ -270,7 +321,7 @@ class AgentRuntime(
                     toolName = "",
                     inputSummary = "STOP",
                     outputSummary = "All agent jobs cancelled immediately by owner.",
-                    status = TaskStatus.FAILED
+                    status = TaskStatus.CANCELLED
                 )
             }
         }
@@ -283,8 +334,17 @@ class AgentRuntime(
             agentRepository.upsertTask(currentTask)
 
             val toolsJson = toolRegistry.toGeminiToolsJson(allowedTools)
-            val transcript = runCatching { JSONArray(currentTask.transcriptJson) }
-                .getOrDefault(JSONArray())
+            val transcript = runCatching {
+                if (currentTask.transcriptJson.isBlank()) JSONArray() else JSONArray(currentTask.transcriptJson)
+            }.getOrElse {
+                agentRepository.upsertTask(
+                    currentTask.copy(
+                        status = TaskStatus.FAILED.name,
+                        lastError = "Corrupt task transcript JSON."
+                    )
+                )
+                return@launch
+            }
 
             try {
                 while (true) {
@@ -293,7 +353,8 @@ class AgentRuntime(
                         currentTask = finishTask(currentTask, transcript, hasVerifiedToolEvidence, "Stopped: max steps limit (${currentTask.maxSteps}) reached.")
                         break
                     }
-                    if (elapsed >= currentTask.maxTimeMs) {
+                    val remainingMs = currentTask.maxTimeMs - elapsed
+                    if (remainingMs <= 0L) {
                         currentTask = finishTask(currentTask, transcript, hasVerifiedToolEvidence, "Stopped: max time limit reached.")
                         break
                     }
@@ -302,11 +363,13 @@ class AgentRuntime(
                         break
                     }
 
-                    val turn = modelGateway.generateWithTools(
-                        systemInstruction = SYSTEM_PROMPT,
-                        transcript = transcript,
-                        toolsJson = toolsJson
-                    ).getOrThrow()
+                    val turn = withTimeout(remainingMs) {
+                        modelGateway.generateWithTools(
+                            systemInstruction = SYSTEM_PROMPT,
+                            transcript = transcript,
+                            toolsJson = toolsJson
+                        )
+                    }.getOrThrow()
 
                     val nextTokens = currentTask.tokensUsed + turn.totalTokensUsed
                     val nextStep = currentTask.stepsUsed + 1
@@ -441,7 +504,14 @@ class AgentRuntime(
                                 break
                             }
                             is PolicyDecision.Allow -> {
-                                val result = runCatching { tool.execute(fc.args, ctx) }.getOrElse { err ->
+                                val remainingToolMs = (currentTask.maxTimeMs - (System.currentTimeMillis() - currentTask.startedAtMs))
+                                    .coerceIn(1L, DEFAULT_TOOL_TIMEOUT_MS)
+                                val result = try {
+                                    withTimeout(remainingToolMs) { tool.execute(fc.args, ctx) }
+                                } catch (_: TimeoutCancellationException) {
+                                    ToolResult(false, false, "Tool '${tool.name}' timed out after ${remainingToolMs}ms.")
+                                } catch (err: Throwable) {
+                                    if (err is CancellationException) throw err
                                     ToolResult(false, false, KeyMasker.redactSecrets(err.message ?: "Tool error"))
                                 }
                                 if (result.success && result.verifiedEvidence) {
@@ -479,8 +549,51 @@ class AgentRuntime(
                     )
                     agentRepository.upsertTask(currentTask)
                 }
+            } catch (_: TimeoutCancellationException) {
+                val msg = "Stopped: max time limit (${currentTask.maxTimeMs}ms) reached during execution."
+                withContext(NonCancellable) {
+                    agentRepository.upsertTask(
+                        currentTask.copy(
+                            status = TaskStatus.FAILED.name,
+                            finalSummary = msg,
+                            lastError = msg,
+                            transcriptJson = transcript.toString()
+                        )
+                    )
+                    agentRepository.recordStep(
+                        taskId = currentTask.id,
+                        stepIndex = currentTask.stepsUsed + 1,
+                        phase = "FINAL",
+                        toolName = "",
+                        inputSummary = "TIMEOUT",
+                        outputSummary = msg,
+                        status = TaskStatus.FAILED
+                    )
+                }
             } catch (_: CancellationException) {
-                // Handled by cancelAllJobs or caller
+                withContext(NonCancellable) {
+                    val existing = agentRepository.getTask(currentTask.id)
+                    if (existing?.status == TaskStatus.RUNNING.name) {
+                        val msg = "Task cancelled."
+                        agentRepository.upsertTask(
+                            existing.copy(
+                                status = TaskStatus.CANCELLED.name,
+                                finalSummary = msg,
+                                lastError = msg,
+                                transcriptJson = transcript.toString()
+                            )
+                        )
+                        agentRepository.recordStep(
+                            taskId = currentTask.id,
+                            stepIndex = existing.stepsUsed + 1,
+                            phase = "FINAL",
+                            toolName = "",
+                            inputSummary = "CANCELLED",
+                            outputSummary = msg,
+                            status = TaskStatus.CANCELLED
+                        )
+                    }
+                }
             } catch (err: Throwable) {
                 val safeErr = KeyMasker.redactSecrets(err.message ?: "Agent task failed")
                 agentRepository.upsertTask(
@@ -562,6 +675,7 @@ class AgentRuntime(
     }
 
     companion object {
+        private const val DEFAULT_TOOL_TIMEOUT_MS = 30_000L
         private const val SYSTEM_PROMPT =
             "You are Salik, an autonomous personal Android AI agent. Understand Urdu, Roman Urdu, Hindi, and English. " +
                 "For any multi-step goal (phone control, YouTube search & play, WhatsApp messaging, ZIP/PDF workflows), " +

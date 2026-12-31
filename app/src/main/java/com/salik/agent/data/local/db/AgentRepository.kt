@@ -74,12 +74,13 @@ class AgentRepository(
     suspend fun getApproval(approvalId: String): ApprovalRequestEntity? =
         agentDao.getApproval(approvalId)
 
-    suspend fun decideApproval(approvalId: String, approved: Boolean) {
-        agentDao.decideApproval(
+    suspend fun decideApproval(approvalId: String, approved: Boolean): Boolean {
+        val updated = agentDao.decideApproval(
             approvalId = approvalId,
             status = if (approved) "APPROVED" else "REJECTED",
             decidedAtMs = System.currentTimeMillis()
         )
+        return updated == 1
     }
 
     suspend fun recordAudit(

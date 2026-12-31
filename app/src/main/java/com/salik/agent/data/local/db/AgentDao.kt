@@ -42,8 +42,8 @@ interface AgentDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertApproval(approval: ApprovalRequestEntity)
 
-    @Query("UPDATE approval_requests SET status = :status, decidedAtMs = :decidedAtMs WHERE id = :approvalId")
-    suspend fun decideApproval(approvalId: String, status: String, decidedAtMs: Long)
+    @Query("UPDATE approval_requests SET status = :status, decidedAtMs = :decidedAtMs WHERE id = :approvalId AND status = 'PENDING'")
+    suspend fun decideApproval(approvalId: String, status: String, decidedAtMs: Long): Int
 
     @Query("SELECT * FROM audit_logs ORDER BY createdAtMs DESC LIMIT 250")
     fun observeAuditLogs(): Flow<List<AuditLogEntity>>

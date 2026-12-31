@@ -1,13 +1,15 @@
 package com.salik.agent.core.network
 
+import okhttp3.Dns
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.URI
+import java.net.UnknownHostException
 
 /**
  * Prevents SSRF and local network access when fetching web pages from agent tools.
- * Blocks non-http(s) schemes, localhost, loopback, RFC1918 private ranges,
+ * Blocks non-http(s) schemes, userinfo URLs, localhost, loopback, RFC1918 private ranges,
  * link-local / cloud metadata addresses (169.254.x.x), and IPv6 local ranges.
  */
 object PrivateNetworkBlocker {
@@ -20,6 +22,9 @@ object PrivateNetworkBlocker {
         val scheme = uri.scheme?.lowercase().orEmpty()
         if (scheme != "http" && scheme != "https") {
             return Result.failure(IllegalArgumentException("Only http:// and https:// URLs are allowed"))
+        }
+        if (uri.rawUserInfo != null) {
+            return Result.failure(IllegalArgumentException("URLs with embedded credentials are blocked"))
         }
         val host = uri.host?.lowercase()?.trim().orEmpty()
         if (host.isEmpty()) {
@@ -68,13 +73,39 @@ object PrivateNetworkBlocker {
         return isBlockedAddress(addr)
     }
 
-    fun validateResolvedHost(host: String): Result<Unit> {
+    fun validateResolvedHost(host: String): Result<List<InetAddress>> {
         val addrs = runCatching { InetAddress.getAllByName(host) }.getOrElse {
             return Result.failure(IllegalArgumentException("Unable to resolve host: $host"))
+        }
+        if (addrs.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Host returned no DNS records: $host"))
         }
         if (addrs.any { isBlockedAddress(it) }) {
             return Result.failure(IllegalArgumentException("Host resolves to a blocked private/local address"))
         }
-        return Result.success(Unit)
+        return Result.success(addrs.toList())
     }
+
+    /**
+     * OkHttp [Dns] implementation that resolves once, rejects any hostname returning
+     * private/loopback/link-local/CGNAT/ULA addresses, and pins the validated result
+     * straight into the HTTP socket connection to prevent DNS rebinding (TOCTOU).
+     */
+    fun safeDns(resolver: (String) -> Array<InetAddress> = { InetAddress.getAllByName(it) }): Dns =
+        object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                val lower = hostname.lowercase().trim()
+                if (lower == "localhost" || lower.endsWith(".localhost") || lower.endsWith(".local")) {
+                    throw UnknownHostException("Blocked private/local host: $hostname")
+                }
+                val addrs = resolver(hostname)
+                if (addrs.isEmpty()) {
+                    throw UnknownHostException("Host returned no DNS records: $hostname")
+                }
+                if (addrs.any { isBlockedAddress(it) }) {
+                    throw UnknownHostException("Blocked private/local address for host: $hostname")
+                }
+                return addrs.toList()
+            }
+        }
 }
