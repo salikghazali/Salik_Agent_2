@@ -306,7 +306,7 @@ private fun launchSafe(context: Context, intent: Intent) {
 }
 
 private fun toggleTorch(context: Context, enabled: Boolean): Boolean = runCatching {
-    val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    val cm = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return false
     val cameraId = cm.cameraIdList.firstOrNull { id ->
         cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
     } ?: return false

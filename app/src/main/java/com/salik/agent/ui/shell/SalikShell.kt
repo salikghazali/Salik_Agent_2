@@ -88,6 +88,12 @@ fun SalikShell(
         }
     }
 
+    val safePopBack: () -> Unit = {
+        if (!navController.popBackStack()) {
+            navigateTo(SalikDestination.HOME)
+        }
+    }
+
     val currentRoute = currentDestination?.route
     val showFloatingNav = currentRoute == null ||
         (currentRoute != SalikDestination.CHAT.route &&
@@ -198,9 +204,18 @@ fun SalikShell(
                                 keyVaultRepository = appGraph.keyVaultRepository
                             )
                         )
+                        val prefs by appGraph.settingsRepository.preferencesFlow.collectAsStateWithLifecycle(
+                            com.salik.agent.data.model.UserPreferences()
+                        )
                         LiveScreen(
                             viewModel = vm,
-                            onOpenSettings = { navController.navigate(SalikDestination.SETTINGS.route) }
+                            onOpenSettings = { navController.navigate(SalikDestination.SETTINGS.route) },
+                            onBack = safePopBack,
+                            onRunVoicePrompt = { prompt ->
+                                pendingChatPrompt = prompt
+                                navigateTo(SalikDestination.CHAT)
+                            },
+                            initialLanguage = prefs.language
                         )
                     }
                     composable(SalikDestination.AGENTS.route) {
@@ -244,10 +259,10 @@ fun SalikShell(
                         )
                     }
                     composable(SalikDestination.TOOLS.route) {
-                        ToolManagementScreen(onBack = { navController.popBackStack() })
+                        ToolManagementScreen(onBack = safePopBack)
                     }
                     composable(SalikDestination.TELEGRAM.route) {
-                        TelegramScreen(onBack = { navController.popBackStack() })
+                        TelegramScreen(onBack = safePopBack)
                     }
                     composable(SalikDestination.KEY_VAULT.route) {
                         val vm: SettingsViewModel = viewModel(
@@ -260,7 +275,7 @@ fun SalikShell(
                         )
                         com.salik.agent.ui.settings.ApiKeyVaultScreen(
                             viewModel = vm,
-                            onBack = { navController.popBackStack() },
+                            onBack = safePopBack,
                             onOpenTelegram = { navController.navigate(SalikDestination.TELEGRAM.route) }
                         )
                     }
@@ -270,7 +285,7 @@ fun SalikShell(
                         )
                         com.salik.agent.ui.voice.VoiceVisualizerScreen(
                             initialLanguage = prefs.language,
-                            onBack = { navController.popBackStack() },
+                            onBack = safePopBack,
                             onRunCommand = { prompt ->
                                 pendingChatPrompt = prompt
                                 navigateTo(SalikDestination.CHAT)
@@ -279,13 +294,13 @@ fun SalikShell(
                     }
                     composable(SalikDestination.SERVICES.route) {
                         com.salik.agent.ui.settings.ServicesManagerScreen(
-                            onBack = { navController.popBackStack() },
+                            onBack = safePopBack,
                             onOpenModels = { navController.navigate(SalikDestination.SETTINGS.route) }
                         )
                     }
                     composable(SalikDestination.FINANCE.route) {
                         com.salik.agent.ui.finance.FinanceDashboardScreen(
-                            onBack = { navController.popBackStack() },
+                            onBack = safePopBack,
                             onAskSalik = { prompt ->
                                 pendingChatPrompt = prompt
                                 navigateTo(SalikDestination.CHAT)

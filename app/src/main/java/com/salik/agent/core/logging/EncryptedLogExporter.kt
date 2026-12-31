@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import com.salik.agent.core.crypto.CipherEngine
 import com.salik.agent.core.crypto.KeyMasker
+import com.salik.agent.core.util.safeStartActivity
 import com.salik.agent.service.alwayson.AgentHealthSnapshot
 import org.json.JSONArray
 import org.json.JSONObject
@@ -103,6 +104,9 @@ object EncryptedLogExporter {
         val chooser = Intent.createChooser(intent, "Export Encrypted Telemetry JSON").apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(chooser)
+        context.safeStartActivity(
+            intent = chooser,
+            fallbackMessage = "No share app available to export logs."
+        )
     }
 }

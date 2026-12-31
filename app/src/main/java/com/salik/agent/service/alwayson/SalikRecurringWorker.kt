@@ -36,12 +36,12 @@ class SalikRecurringWorker(
         return Result.success()
     }
 
-    private fun readBatteryPct(context: Context): Int {
+    private fun readBatteryPct(context: Context): Int = runCatching {
         val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return 100
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-        return if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else 100
-    }
+        if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else 100
+    }.getOrDefault(100)
 
     private fun readFreeStorageMb(context: Context): Long {
         return runCatching {

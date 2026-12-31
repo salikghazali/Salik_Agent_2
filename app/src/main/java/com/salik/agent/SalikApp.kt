@@ -205,6 +205,8 @@ class SalikApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.salik.agent.core.logging.CrashLogStore.install(this)
+        com.salik.agent.core.logging.EncryptedLogExporter.record("App", "Salik Agent initialized")
         appGraph = AppGraph(this)
     }
 }

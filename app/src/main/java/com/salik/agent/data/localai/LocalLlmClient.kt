@@ -287,13 +287,13 @@ class LocalLlmClient(
         loadedModelPath = null
     }
 
-    private fun readBatteryPct(): Int {
+    private fun readBatteryPct(): Int = runCatching {
         val ctx = context ?: return 100
         val intent = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return 100
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-        return if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else 100
-    }
+        if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else 100
+    }.getOrDefault(100)
 
     internal fun evalSimpleMath(input: String): String? {
         val m = MATH_REGEX.find(input) ?: return null

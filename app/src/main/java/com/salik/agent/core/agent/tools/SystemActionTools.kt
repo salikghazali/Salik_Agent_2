@@ -95,7 +95,8 @@ class ToggleFlashlightTool(private val appContext: Context) : AgentTool {
     override suspend fun execute(args: JSONObject, context: ToolExecutionContext): ToolResult {
         val enabled = args.optBoolean("enabled", true)
         return runCatching {
-            val cm = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val cm = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+                ?: return ToolResult(false, false, "Camera flashlight service unavailable.", "flashlight")
             val cameraId = cm.cameraIdList.firstOrNull { id ->
                 cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             } ?: return ToolResult(false, false, "No flashlight unit found on this device.", "flashlight")

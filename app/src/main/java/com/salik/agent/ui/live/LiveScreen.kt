@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.BluetoothAudio
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Hearing
@@ -64,20 +65,31 @@ import com.salik.agent.ui.components.GlassCard
 import com.salik.agent.ui.components.LtrMonoText
 import com.salik.agent.ui.i18n.LocalSalikStrings
 
+import com.salik.agent.data.model.AppLanguage
+import com.salik.agent.ui.theme.LocalGlassTokens
+import com.salik.agent.ui.voice.VoiceListeningOverlay
+
 @Composable
 fun LiveScreen(
     viewModel: LiveViewModel,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onBack: () -> Unit = {},
+    onRunVoicePrompt: (String) -> Unit = {},
+    initialLanguage: AppLanguage = AppLanguage.ENGLISH
 ) {
     val strings = LocalSalikStrings.current
     val context = LocalContext.current
+    val glass = LocalGlassTokens.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val session = state.session
+    var showHandsFreeFallback by remember { mutableStateOf(false) }
 
     var hasMicPermission by remember {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED
+            runCatching {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false)
         )
     }
 
@@ -165,6 +177,36 @@ fun LiveScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Top navigation row with Back button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    onClick = onBack,
+                    shape = CircleShape,
+                    color = glass.cardFill,
+                    shadowElevation = if (glass.isDark) 0.dp else 3.dp,
+                    modifier = Modifier.size(48.dp).testTag("live_back_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = strings.liveTitle,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
             // Header & status card
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
@@ -285,20 +327,36 @@ fun LiveScreen(
                         )
                     }
 
-                    // Primary controls
+                    // Primary controls — NEVER bounce back when key/mic is missing
                     if (!state.hasActiveGeminiKey) {
-                        Button(
-                            onClick = onOpenSettings,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("live_open_settings_button")
-                        ) {
-                            Text(strings.actionOpenSettings)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { showHandsFreeFallback = true },
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("live_hands_free_fallback_button")
+                            ) {
+                                Icon(Icons.Outlined.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(if (hasMicPermission) "Start Hands-Free Voice" else "Enable Microphone to Talk")
+                            }
+                            OutlinedButton(
+                                onClick = onOpenSettings,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("live_open_settings_button")
+                            ) {
+                                Text(strings.actionOpenSettings)
+                            }
                         }
                     } else if (!hasMicPermission && !isActive) {
                         Button(
-                            onClick = { permissionLauncher.launch(permissionsToRequest) },
+                            onClick = { runCatching { permissionLauncher.launch(permissionsToRequest) } },
+                            shape = RoundedCornerShape(999.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
@@ -306,7 +364,7 @@ fun LiveScreen(
                         ) {
                             Icon(Icons.Outlined.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(strings.liveGrantMicButton)
+                            Text("Enable Microphone to Talk")
                         }
                     } else {
                         Row(
@@ -490,5 +548,16 @@ fun LiveScreen(
                 }
             }
         }
+    }
+
+    if (showHandsFreeFallback) {
+        VoiceListeningOverlay(
+            initialLanguage = initialLanguage,
+            onDismiss = { showHandsFreeFallback = false },
+            onCommandReady = { prompt ->
+                showHandsFreeFallback = false
+                onRunVoicePrompt(prompt)
+            }
+        )
     }
 }

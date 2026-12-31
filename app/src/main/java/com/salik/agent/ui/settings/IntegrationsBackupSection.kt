@@ -3,6 +3,7 @@ package com.salik.agent.ui.settings
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import com.salik.agent.core.util.safeStartActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -256,7 +257,9 @@ fun IntegrationsBackupSection() {
                 ) { Text("Apply") }
                 OutlinedButton(
                     onClick = {
-                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        context.safeStartActivity(
+                            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                        )
                     },
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) { Text("Listener Settings") }

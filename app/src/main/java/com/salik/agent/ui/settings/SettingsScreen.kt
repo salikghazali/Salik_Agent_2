@@ -160,6 +160,8 @@ fun SettingsScreen(
                             onToggleDynamicColor = viewModel::setDynamicColor,
                             onSelectLanguage = viewModel::setLanguage
                         )
+
+                        CrashDiagnosticsSection()
                     }
                 }
             }

@@ -155,18 +155,19 @@ fun MiniComposerSheet(
     var ttsReady by remember { mutableStateOf(false) }
     var lastFailedPrompt by remember { mutableStateOf<String?>(null) }
 
-    // Android TextToSpeech for real Voice Output toggle
+    // Android TextToSpeech for real Voice Output toggle (guarded against missing TTS engines)
     val ttsHolder = remember(context) {
-        var engine: TextToSpeech? = null
-        engine = TextToSpeech(context) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                ttsReady = true
+        runCatching {
+            TextToSpeech(context.applicationContext) { status ->
+                if (status == TextToSpeech.SUCCESS) {
+                    ttsReady = true
+                }
             }
-        }
-        engine
+        }.getOrNull()
     }
 
     fun speakText(text: String) {
+        val engine = ttsHolder ?: return
         if (!ttsReady || text.isBlank()) return
         val locale = when (language) {
             AppLanguage.URDU -> Locale("ur", "PK")
@@ -174,22 +175,22 @@ fun MiniComposerSheet(
             AppLanguage.ENGLISH -> Locale.US
         }
         runCatching {
-            ttsHolder.language = locale
+            engine.language = locale
             val clean = text.replace(Regex("[*`#>]+"), " ").take(1200)
-            ttsHolder.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "salik_mini_${System.currentTimeMillis()}")
+            engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "salik_mini_${System.currentTimeMillis()}")
         }
     }
 
     fun stopSpeaking() {
-        runCatching { ttsHolder.stop() }
+        runCatching { ttsHolder?.stop() }
     }
 
     DisposableEffect(ttsHolder) {
         onDispose {
             activeJob?.cancel()
             runCatching {
-                ttsHolder.stop()
-                ttsHolder.shutdown()
+                ttsHolder?.stop()
+                ttsHolder?.shutdown()
             }
         }
     }
@@ -205,7 +206,7 @@ fun MiniComposerSheet(
             add(
                 MiniModelOption(
                     id = UserPreferences.DEFAULT_TEXT_MODEL,
-                    displayLabel = "Gemini 2.5 Flash",
+                    displayLabel = "Gemini 3.5 Flash Lite",
                     subtitle = "Fast · Recommended"
                 )
             )

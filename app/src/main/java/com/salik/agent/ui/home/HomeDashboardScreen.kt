@@ -625,6 +625,12 @@ fun HomeDashboardScreen(
                 onRunPrompt = onRunVoicePrompt
             )
 
+            // Recent Activity Logs Card (live telemetry + agent status)
+            RecentActivityLogsCard(
+                language = prefs.language,
+                onOpenTasks = onOpenTasks
+            )
+
             // Bottom clearance for floating pill navigation bar
             Spacer(modifier = Modifier.height(116.dp))
         }
@@ -767,9 +773,110 @@ private fun PastelStatTile(
     }
 }
 
-private fun readBatteryPercentage(context: Context): Int {
+@Composable
+private fun RecentActivityLogsCard(
+    language: AppLanguage,
+    onOpenTasks: () -> Unit
+) {
+    val glass = LocalGlassTokens.current
+    val entries = remember {
+        com.salik.agent.core.logging.EncryptedLogExporter.snapshotEntries().asReversed().take(5)
+    }
+    val timeFmt = remember { java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()) }
+
+    GlassCard(
+        cornerRadius = 24.dp,
+        contentPadding = PaddingValues(18.dp),
+        modifier = Modifier.fillMaxWidth().testTag("home_recent_activity_card")
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = when (language) {
+                        AppLanguage.URDU -> "حالیہ سرگرمیاں اور لاگز"
+                        AppLanguage.HINDI -> "हाल की गतिविधि लॉग"
+                        AppLanguage.ENGLISH -> "Recent Activity Logs"
+                    },
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Surface(
+                    onClick = onOpenTasks,
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (glass.isDark) Color(0xFF232C42) else PastelLavenderBg,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("home_activity_view_all")
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = when (language) {
+                                AppLanguage.URDU -> "ٹاسکس"
+                                AppLanguage.HINDI -> "टास्क्स"
+                                AppLanguage.ENGLISH -> "View All"
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = PastelLavenderInk
+                        )
+                    }
+                }
+            }
+
+            if (entries.isEmpty()) {
+                Text(
+                    text = when (language) {
+                        AppLanguage.URDU -> "ابھی تک کوئی حالیہ لاگ نہیں۔ ایجنٹ تیار ہے۔"
+                        AppLanguage.HINDI -> "अभी कोई हालिया लॉग नहीं है। एजेंट तैयार है।"
+                        AppLanguage.ENGLISH -> "No recent activity logged yet. Salik Agent is ready."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                entries.forEach { entry ->
+                    val badgeColor = when (entry.level.uppercase()) {
+                        "WARN", "ERROR" -> PastelPinkInk
+                        else -> PastelMintInk
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(badgeColor, CircleShape)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = entry.message,
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${entry.component} · ${timeFmt.format(java.util.Date(entry.timestampMs))}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun readBatteryPercentage(context: Context): Int = runCatching {
     val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return 100
     val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
     val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-    return if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else 100
-}
+    if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else 100
+}.getOrDefault(100)

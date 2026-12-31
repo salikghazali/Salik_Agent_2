@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,21 +22,28 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.TrendingDown
+import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.automirrored.outlined.TrendingDown
-import androidx.compose.material.icons.automirrored.outlined.TrendingUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,17 +58,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.salik.agent.core.logging.EncryptedLogExporter
 import com.salik.agent.data.finance.FinancePeriod
 import com.salik.agent.data.finance.ParsedTransaction
 import com.salik.agent.data.finance.SmsExpenseParser
+import com.salik.agent.data.finance.TxCategory
 import com.salik.agent.data.finance.TxType
 import com.salik.agent.ui.components.GlassCard
 import com.salik.agent.ui.theme.AuroraLavender
 import com.salik.agent.ui.theme.FreeGreen
 import com.salik.agent.ui.theme.LocalGlassTokens
+import com.salik.agent.ui.theme.PastelAmberInk
 import com.salik.agent.ui.theme.PastelLavenderBg
 import com.salik.agent.ui.theme.PastelLavenderInk
 import com.salik.agent.ui.theme.PastelMintBg
@@ -75,10 +85,13 @@ import java.text.DecimalFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 /**
  * 100% On-Device Private SMS Income & Expense Dashboard.
- * - Requests READ_SMS ONLY when the user taps "Enable Local SMS Scan".
+ * - Never queries ContentResolver without READ_SMS permission.
+ * - Never bounces back when denied; offers "Grant SMS Permission" +
+ *   "View Sample / Manual Entry" fallback mode so the screen always works cleanly.
  * - Strictly excludes OTPs/verification codes and never uploads SMS data.
  */
 @Composable
@@ -91,12 +104,20 @@ fun FinanceDashboardScreen(
 
     var hasSmsPermission by remember {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) ==
-                PackageManager.PERMISSION_GRANTED
+            runCatching {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) ==
+                    PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false)
         )
     }
+    var previewOrManualMode by remember { mutableStateOf(false) }
+    var showAddEntryDialog by remember { mutableStateOf(false) }
+    var permissionDeniedNote by remember { mutableStateOf(false) }
+    var scanError by remember { mutableStateOf<String?>(null) }
+
     var selectedPeriod by remember { mutableStateOf(FinancePeriod.THIS_MONTH) }
-    var allTransactions by remember { mutableStateOf<List<ParsedTransaction>>(emptyList()) }
+    var smsTransactions by remember { mutableStateOf<List<ParsedTransaction>>(emptyList()) }
+    var manualTransactions by remember { mutableStateOf<List<ParsedTransaction>>(emptyList()) }
     var skippedOtpCount by remember { mutableIntStateOf(0) }
     var isScanning by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
@@ -105,19 +126,47 @@ fun FinanceDashboardScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasSmsPermission = granted
-        if (granted) refreshTick++
+        permissionDeniedNote = !granted
+        if (granted) {
+            previewOrManualMode = false
+            EncryptedLogExporter.record("Finance", "READ_SMS permission granted")
+            refreshTick++
+        } else {
+            EncryptedLogExporter.record("Finance", "READ_SMS denied; manual/sample mode available", level = "WARN")
+        }
     }
 
     LaunchedEffect(hasSmsPermission, refreshTick) {
         if (!hasSmsPermission) return@LaunchedEffect
         isScanning = true
-        val (txList, otpCount) = withContext(Dispatchers.IO) {
-            SmsExpenseParser.readFromDevice(context, maxScan = 350)
+        scanError = null
+        val result = runCatching {
+            withContext(Dispatchers.IO) {
+                SmsExpenseParser.readFromDevice(context, maxScan = 350)
+            }
         }
-        allTransactions = txList
-        skippedOtpCount = otpCount
+        result.onSuccess { (txList, otpCount) ->
+            smsTransactions = txList
+            skippedOtpCount = otpCount
+            EncryptedLogExporter.record("Finance", "Scanned ${txList.size} bank alerts ($otpCount OTPs ignored)")
+        }.onFailure { err ->
+            scanError = err.message ?: "Unable to read SMS inbox on this device."
+            EncryptedLogExporter.record("Finance", "SMS scan failed: ${scanError.orEmpty()}", level = "WARN")
+        }
         isScanning = false
     }
+
+    val allTransactions = remember(smsTransactions, manualTransactions, hasSmsPermission, previewOrManualMode) {
+        if (hasSmsPermission) {
+            manualTransactions + smsTransactions
+        } else if (previewOrManualMode) {
+            manualTransactions.ifEmpty { samplePreviewTransactions() }
+        } else {
+            emptyList()
+        }
+    }
+
+    val isUsingSamplePreview = !hasSmsPermission && previewOrManualMode && manualTransactions.isEmpty()
 
     val filtered = remember(allTransactions, selectedPeriod) {
         SmsExpenseParser.filterByPeriod(allTransactions, selectedPeriod)
@@ -160,10 +209,27 @@ fun FinanceDashboardScreen(
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Text(
-                        text = "100% on-device · OTPs excluded",
+                        text = if (isUsingSamplePreview) {
+                            "Sample Preview · add manual entries anytime"
+                        } else {
+                            "100% on-device · OTPs excluded"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = FreeGreen
+                        color = if (isUsingSamplePreview) PastelAmberInk else FreeGreen
                     )
+                }
+                if (hasSmsPermission || previewOrManualMode) {
+                    Surface(
+                        onClick = { showAddEntryDialog = true },
+                        shape = CircleShape,
+                        color = glass.cardFill,
+                        shadowElevation = if (glass.isDark) 0.dp else 3.dp,
+                        modifier = Modifier.size(48.dp).testTag("finance_add_manual_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Outlined.Add, contentDescription = "Add manual entry", modifier = Modifier.size(20.dp))
+                        }
+                    }
                 }
                 if (hasSmsPermission) {
                     Surface(
@@ -171,7 +237,7 @@ fun FinanceDashboardScreen(
                         shape = CircleShape,
                         color = glass.cardFill,
                         shadowElevation = if (glass.isDark) 0.dp else 3.dp,
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(48.dp).testTag("finance_refresh_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(Icons.Outlined.Refresh, contentDescription = "Rescan SMS", modifier = Modifier.size(20.dp))
@@ -180,7 +246,7 @@ fun FinanceDashboardScreen(
                 }
             }
 
-            if (!hasSmsPermission) {
+            if (!hasSmsPermission && !previewOrManualMode) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -216,8 +282,18 @@ fun FinanceDashboardScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (permissionDeniedNote) {
+                                Text(
+                                    text = "SMS permission was not granted. You can try again or continue with Sample / Manual Entry below.",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = PastelAmberInk
+                                )
+                            }
                             Button(
-                                onClick = { permissionLauncher.launch(Manifest.permission.READ_SMS) },
+                                onClick = {
+                                    runCatching { permissionLauncher.launch(Manifest.permission.READ_SMS) }
+                                        .onFailure { permissionDeniedNote = true }
+                                },
                                 shape = RoundedCornerShape(999.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = glass.ctaFill,
@@ -228,12 +304,63 @@ fun FinanceDashboardScreen(
                                     .heightIn(min = 52.dp)
                                     .testTag("finance_enable_sms_button")
                             ) {
-                                Text("Enable Local SMS Scan")
+                                Text("Grant SMS Permission")
+                            }
+                            OutlinedButton(
+                                onClick = { previewOrManualMode = true },
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("finance_sample_manual_button")
+                            ) {
+                                Text("View Sample / Manual Entry")
                             }
                         }
                     }
                 }
                 return@Column
+            }
+
+            if (isUsingSamplePreview) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = PastelAmberInk.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Preview data shown — tap + to log real entries",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = PastelAmberInk,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                runCatching { permissionLauncher.launch(Manifest.permission.READ_SMS) }
+                                    .onFailure { permissionDeniedNote = true }
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Grant SMS")
+                        }
+                    }
+                }
+            }
+
+            scanError?.let { err ->
+                Text(
+                    text = err,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                )
             }
 
             // Period filter chips
@@ -275,7 +402,6 @@ fun FinanceDashboardScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 112.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // 3 Pastel Summary Cards: Income (Mint), Expense (Blush Pink), Net Balance (Lavender)
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -308,7 +434,6 @@ fun FinanceDashboardScreen(
                     }
                 }
 
-                // Category breakdown bars
                 if (summary.byCategory.isNotEmpty()) {
                     item {
                         GlassCard(cornerRadius = 22.dp, contentPadding = PaddingValues(16.dp)) {
@@ -348,7 +473,6 @@ fun FinanceDashboardScreen(
                     }
                 }
 
-                // Ask Salik shortcut
                 item {
                     Surface(
                         onClick = {
@@ -388,7 +512,11 @@ fun FinanceDashboardScreen(
 
                 item {
                     Text(
-                        text = "Recent Transactions (${summary.transactions.size}) · ${summary.skippedOtpCount} OTPs ignored",
+                        text = if (isUsingSamplePreview) {
+                            "Sample Entries (${summary.transactions.size})"
+                        } else {
+                            "Recent Transactions (${summary.transactions.size}) · ${summary.skippedOtpCount} OTPs ignored"
+                        },
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
@@ -399,7 +527,7 @@ fun FinanceDashboardScreen(
                     item {
                         GlassCard(cornerRadius = 20.dp, contentPadding = PaddingValues(18.dp)) {
                             Text(
-                                text = "No bank, UPI, card, or wallet transaction SMS found for ${selectedPeriod.label.lowercase()}.",
+                                text = "No bank, UPI, card, or wallet transaction SMS found for ${selectedPeriod.label.lowercase()}. Tap + to add a manual entry.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -444,6 +572,133 @@ fun FinanceDashboardScreen(
             }
         }
     }
+
+    if (showAddEntryDialog) {
+        AddManualTransactionDialog(
+            onDismiss = { showAddEntryDialog = false },
+            onSave = { tx ->
+                manualTransactions = listOf(tx) + manualTransactions
+                previewOrManualMode = true
+                showAddEntryDialog = false
+                EncryptedLogExporter.record("Finance", "Added manual ${tx.type.name.lowercase()} (${tx.category.label})")
+            }
+        )
+    }
+}
+
+@Composable
+private fun AddManualTransactionDialog(
+    onDismiss: () -> Unit,
+    onSave: (ParsedTransaction) -> Unit
+) {
+    var type by remember { mutableStateOf(TxType.EXPENSE) }
+    var amountDraft by remember { mutableStateOf("") }
+    var merchantDraft by remember { mutableStateOf("") }
+    var currencyDraft by remember { mutableStateOf("PKR") }
+    var category by remember { mutableStateOf(TxCategory.FOOD) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Add Manual Entry") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = type == TxType.EXPENSE,
+                        onClick = { type = TxType.EXPENSE },
+                        label = { Text("Expense") },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                    FilterChip(
+                        selected = type == TxType.INCOME,
+                        onClick = { type = TxType.INCOME },
+                        label = { Text("Income") },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                }
+                OutlinedTextField(
+                    value = amountDraft,
+                    onValueChange = { amountDraft = it; errorText = null },
+                    label = { Text("Amount") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("finance_manual_amount")
+                )
+                OutlinedTextField(
+                    value = merchantDraft,
+                    onValueChange = { merchantDraft = it },
+                    label = { Text("Title / Merchant") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("finance_manual_merchant")
+                )
+                OutlinedTextField(
+                    value = currencyDraft,
+                    onValueChange = { currencyDraft = it.take(4).uppercase(Locale.US) },
+                    label = { Text("Currency (PKR, Rs, INR, USD)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(TxCategory.entries) { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = { category = cat },
+                            label = { Text(cat.label) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+                }
+                errorText?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val amount = amountDraft.trim().replace(",", "").toDoubleOrNull()
+                    if (amount == null || amount <= 0.0) {
+                        errorText = "Enter a valid positive amount."
+                        return@Button
+                    }
+                    onSave(
+                        ParsedTransaction(
+                            id = "manual_${UUID.randomUUID()}",
+                            type = type,
+                            amount = amount,
+                            currency = currencyDraft.ifBlank { "PKR" },
+                            merchant = merchantDraft.trim().ifBlank { "Manual Entry" },
+                            category = category,
+                            timestampMs = System.currentTimeMillis(),
+                            sender = "Manual",
+                            redactedPreview = "Manually entered"
+                        )
+                    )
+                },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("finance_manual_save")
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+private fun samplePreviewTransactions(): List<ParsedTransaction> {
+    val now = System.currentTimeMillis()
+    val hour = 60L * 60L * 1000L
+    return listOf(
+        ParsedTransaction("sample_1", TxType.INCOME, 65000.0, "PKR", "Monthly Salary", TxCategory.TRANSFER, now - hour * 2, "Sample", "Sample preview entry"),
+        ParsedTransaction("sample_2", TxType.EXPENSE, 4200.0, "PKR", "Utility Bill", TxCategory.BILLS, now - hour * 10, "Sample", "Sample preview entry"),
+        ParsedTransaction("sample_3", TxType.EXPENSE, 1850.0, "PKR", "Grocery Mart", TxCategory.SHOPPING, now - hour * 20, "Sample", "Sample preview entry"),
+        ParsedTransaction("sample_4", TxType.EXPENSE, 950.0, "PKR", "Cafe Lunch", TxCategory.FOOD, now - hour * 28, "Sample", "Sample preview entry")
+    )
 }
 
 @Composable

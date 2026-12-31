@@ -1,9 +1,12 @@
 package com.salik.agent.ui.voice
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -68,9 +71,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
-import com.salik.agent.SalikApp
 import com.salik.agent.core.agent.ToolExecutionContext
-import com.salik.agent.core.agent.ToolResult
+import com.salik.agent.core.logging.EncryptedLogExporter
+import com.salik.agent.core.util.salikAppGraphOrNull
 import com.salik.agent.data.model.AppLanguage
 import com.salik.agent.data.remote.ChatTurn
 import com.salik.agent.data.remote.LlmStreamEvent
@@ -90,11 +93,11 @@ private enum class VoicePhase { LISTENING, THINKING, SPEAKING, MUTED }
 
 /**
  * True Hands-Free Continuous Live Voice Conversation Overlay.
- * - Zero manual "Run Command" clicks: auto-sends on end-of-speech (VAD silence detection).
- * - Executes real instant device tools (battery/time/flashlight/status) or streams AI replies.
- * - Speaks reply aloud via Android TextToSpeech (ur-PK/ur-IN, hi-IN, en-US) synced with RobotMood.SPEAKING.
- * - Automatically resumes LISTENING after speaking until End or Mute.
- * - Instant barge-in: tapping the robot orb interrupts TTS and listens immediately.
+ * Hardened for real Android devices (API 30–36):
+ * - Guards TextToSpeech and SpeechRecognizer creation/calls in runCatching (nullable).
+ * - Never calls createSpeechRecognizer before RECORD_AUDIO permission is granted.
+ * - Posts all listener callbacks safely to Main Looper.
+ * - Falls back to RecognizerIntent.ACTION_RECOGNIZE_SPEECH when SpeechRecognizer is unavailable.
  */
 @Composable
 fun VoiceListeningOverlay(
@@ -103,9 +106,10 @@ fun VoiceListeningOverlay(
     onCommandReady: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val appGraph = remember(context) { (context.applicationContext as? SalikApp)?.appGraph }
+    val appGraph = remember(context) { context.salikAppGraphOrNull() }
     val glass = LocalGlassTokens.current
     val scope = rememberCoroutineScope()
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     DisposableEffect(appGraph) {
         appGraph?.assistantBubble?.setOverlaySuppressed(true)
@@ -113,11 +117,13 @@ fun VoiceListeningOverlay(
     }
 
     var selectedLang by remember { mutableStateOf(initialLanguage) }
-    var phase by remember { mutableStateOf(VoicePhase.LISTENING) }
+    var phase by remember { mutableStateOf(VoicePhase.MUTED) }
     var hasPermission by remember {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED
+            runCatching {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false)
         )
     }
     var partialText by remember { mutableStateOf("") }
@@ -128,43 +134,42 @@ fun VoiceListeningOverlay(
     var isMuted by remember { mutableStateOf(false) }
     var ttsReady by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf<List<ChatTurn>>(emptyList()) }
-
-    val recognizer = remember(context) {
-        if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            SpeechRecognizer.createSpeechRecognizer(context)
-        } else {
-            null
-        }
-    }
-
+    var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
     var startListeningRef by remember { mutableStateOf<((AppLanguage) -> Unit)>({}) }
 
+    // Safe nullable TTS init (never crashes on devices without TTS engine)
     val tts = remember(context) {
-        var instance: TextToSpeech? = null
-        instance = TextToSpeech(context) { status ->
-            ttsReady = (status == TextToSpeech.SUCCESS)
-        }
-        instance
+        runCatching {
+            TextToSpeech(context.applicationContext) { status ->
+                mainHandler.post {
+                    ttsReady = (status == TextToSpeech.SUCCESS)
+                }
+            }
+        }.getOrNull()
     }
 
     fun applyTtsLocale(lang: AppLanguage) {
+        val engine = tts ?: return
         val candidates = when (lang) {
             AppLanguage.URDU -> listOf(Locale("ur", "PK"), Locale("ur", "IN"), Locale("hi", "IN"))
             AppLanguage.HINDI -> listOf(Locale("hi", "IN"), Locale.US)
             AppLanguage.ENGLISH -> listOf(Locale.US, Locale.UK)
         }
-        for (loc in candidates) {
-            val res = tts.setLanguage(loc)
-            if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
-                break
+        runCatching {
+            for (loc in candidates) {
+                val res = engine.setLanguage(loc)
+                if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
+                    break
+                }
             }
         }
     }
 
     fun speakAndResume(text: String, lang: AppLanguage) {
+        val engine = tts
         val clean = text.replace(Regex("[*#_`]+"), "").trim()
-        if (!ttsReady || clean.isBlank() || isMuted) {
-            if (!isMuted) {
+        if (engine == null || !ttsReady || clean.isBlank() || isMuted) {
+            if (!isMuted && hasPermission) {
                 scope.launch {
                     delay(900L)
                     startListeningRef(lang)
@@ -174,49 +179,59 @@ fun VoiceListeningOverlay(
         }
         phase = VoicePhase.SPEAKING
         applyTtsLocale(lang)
-        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {
-                phase = VoicePhase.SPEAKING
-            }
+        runCatching {
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    mainHandler.post { phase = VoicePhase.SPEAKING }
+                }
 
-            override fun onDone(utteranceId: String?) {
-                if (!isMuted) {
-                    scope.launch {
-                        delay(250L)
-                        startListeningRef(selectedLang)
+                override fun onDone(utteranceId: String?) {
+                    mainHandler.post {
+                        if (!isMuted) {
+                            scope.launch {
+                                delay(250L)
+                                startListeningRef(selectedLang)
+                            }
+                        } else {
+                            phase = VoicePhase.MUTED
+                        }
                     }
-                } else {
-                    phase = VoicePhase.MUTED
                 }
-            }
 
-            @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) {
-                if (!isMuted) {
-                    scope.launch { startListeningRef(selectedLang) }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    mainHandler.post {
+                        if (!isMuted && hasPermission) {
+                            scope.launch { startListeningRef(selectedLang) }
+                        } else {
+                            phase = VoicePhase.MUTED
+                        }
+                    }
                 }
-            }
-        })
-        tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "salik_voice_${System.currentTimeMillis()}")
+            })
+            engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "salik_voice_${System.currentTimeMillis()}")
+        }.onFailure {
+            phase = VoicePhase.MUTED
+        }
     }
 
     fun stopSpeaking() {
-        runCatching { tts.stop() }
+        runCatching { tts?.stop() }
     }
 
     fun executeLiveTurn(spokenText: String) {
         val prompt = spokenText.trim()
         if (prompt.isBlank()) {
-            if (!isMuted) startListeningRef(selectedLang)
+            if (!isMuted && hasPermission) startListeningRef(selectedLang)
             return
         }
         lastUserText = prompt
         partialText = ""
         statusError = null
         phase = VoicePhase.THINKING
+        EncryptedLogExporter.record("Voice", "Command received (${prompt.length} chars)")
 
         scope.launch {
-            // 1. Check fast local device tools first for zero-latency execution
             val lower = prompt.lowercase(Locale.ROOT)
             val toolResult = tryInstantVoiceTool(appGraph, lower)
             if (toolResult != null) {
@@ -226,7 +241,6 @@ fun VoiceListeningOverlay(
                 return@launch
             }
 
-            // 2. Otherwise stream through LlmFailoverRouter (cloud or offline local AI)
             val router = appGraph?.failoverRouter
             if (router == null) {
                 onCommandReady(prompt)
@@ -256,10 +270,6 @@ fun VoiceListeningOverlay(
                 statusError = failedMsg
                 phase = VoicePhase.MUTED
                 replyText = ""
-                if (!isMuted) {
-                    delay(1800L)
-                    startListeningRef(selectedLang)
-                }
             } else {
                 val spoken = finalReply.ifBlank { "Done." }
                 replyText = spoken
@@ -269,25 +279,28 @@ fun VoiceListeningOverlay(
         }
     }
 
-    fun startListeningInternal(lang: AppLanguage) {
-        if (isMuted) {
+    val intentSpeechLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+            if (!spoken.isNullOrBlank()) {
+                executeLiveTurn(spoken)
+            }
+        } else {
             phase = VoicePhase.MUTED
-            return
         }
-        stopSpeaking()
-        if (recognizer == null) {
-            statusError = "Speech recognition service is unavailable on this device."
-            phase = VoicePhase.MUTED
-            return
-        }
-        statusError = null
-        partialText = ""
+    }
+
+    fun buildSpeechIntent(lang: AppLanguage): Intent {
         val localeTag = when (lang) {
             AppLanguage.URDU -> "ur-PK"
             AppLanguage.HINDI -> "hi-IN"
             AppLanguage.ENGLISH -> "en-US"
         }
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
@@ -296,8 +309,127 @@ fun VoiceListeningOverlay(
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
         }
+    }
+
+    fun launchSystemSpeechFallback(lang: AppLanguage) {
         runCatching {
-            recognizer.startListening(intent)
+            intentSpeechLauncher.launch(buildSpeechIntent(lang))
+        }.onFailure {
+            statusError = "Speech recognition service is unavailable on this device. Tap a quick chip below."
+            phase = VoicePhase.MUTED
+        }
+    }
+
+    fun ensureRecognizer(): SpeechRecognizer? {
+        if (!hasPermission) return null
+        recognizer?.let { return it }
+        val available = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
+        if (!available) return null
+        val created = runCatching {
+            SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
+        }.getOrNull() ?: return null
+        runCatching {
+            created.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    mainHandler.post {
+                        phase = VoicePhase.LISTENING
+                        statusError = null
+                    }
+                }
+
+                override fun onBeginningOfSpeech() {
+                    mainHandler.post { phase = VoicePhase.LISTENING }
+                }
+
+                override fun onRmsChanged(rmsdB: Float) {
+                    mainHandler.post { audioLevel = ((rmsdB + 2f) / 11f).coerceIn(0f, 1f) }
+                }
+
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+
+                override fun onEndOfSpeech() {
+                    mainHandler.post {
+                        audioLevel = 0f
+                        if (phase == VoicePhase.LISTENING) phase = VoicePhase.THINKING
+                    }
+                }
+
+                override fun onError(error: Int) {
+                    mainHandler.post {
+                        audioLevel = 0f
+                        if (isMuted) return@post
+                        when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                                scope.launch {
+                                    delay(350L)
+                                    if (!isMuted && hasPermission && phase != VoicePhase.SPEAKING && phase != VoicePhase.THINKING) {
+                                        startListeningRef(selectedLang)
+                                    }
+                                }
+                            }
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                                hasPermission = false
+                                statusError = "Microphone permission is required. Tap Resume to grant."
+                                phase = VoicePhase.MUTED
+                            }
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
+                                statusError = "Network needed for speech recognition. Tap a quick chip below."
+                                phase = VoicePhase.MUTED
+                            }
+                            else -> {
+                                statusError = "Voice service paused ($error). Tap Resume or a quick chip below."
+                                phase = VoicePhase.MUTED
+                            }
+                        }
+                    }
+                }
+
+                override fun onResults(results: Bundle?) {
+                    mainHandler.post {
+                        audioLevel = 0f
+                        val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        if (!best.isNullOrBlank()) {
+                            executeLiveTurn(best)
+                        } else if (!isMuted && hasPermission) {
+                            startListeningRef(selectedLang)
+                        }
+                    }
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    mainHandler.post {
+                        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        if (!partial.isNullOrBlank()) partialText = partial
+                    }
+                }
+
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            })
+        }
+        recognizer = created
+        return created
+    }
+
+    fun startListeningInternal(lang: AppLanguage) {
+        if (isMuted) {
+            phase = VoicePhase.MUTED
+            return
+        }
+        if (!hasPermission) {
+            statusError = "Microphone permission is required for hands-free voice chat."
+            phase = VoicePhase.MUTED
+            return
+        }
+        stopSpeaking()
+        statusError = null
+        partialText = ""
+        val activeRecognizer = ensureRecognizer()
+        if (activeRecognizer == null) {
+            launchSystemSpeechFallback(lang)
+            return
+        }
+        runCatching {
+            activeRecognizer.startListening(buildSpeechIntent(lang))
             phase = VoicePhase.LISTENING
         }.onFailure { err ->
             statusError = err.message ?: "Could not start voice listener."
@@ -310,99 +442,36 @@ fun VoiceListeningOverlay(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasPermission = granted
-        if (granted) startListeningInternal(selectedLang)
-        else {
-            statusError = "Microphone permission is required for hands-free voice chat."
+        if (granted) {
+            isMuted = false
+            startListeningInternal(selectedLang)
+        } else {
+            statusError = "Microphone permission denied. Tap a quick chip below or Resume to grant."
             phase = VoicePhase.MUTED
         }
     }
 
-    DisposableEffect(recognizer) {
-        recognizer?.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) {
-                phase = VoicePhase.LISTENING
-                statusError = null
-            }
-
-            override fun onBeginningOfSpeech() {
-                phase = VoicePhase.LISTENING
-            }
-
-            override fun onRmsChanged(rmsdB: Float) {
-                audioLevel = ((rmsdB + 2f) / 11f).coerceIn(0f, 1f)
-            }
-
-            override fun onBufferReceived(buffer: ByteArray?) = Unit
-
-            override fun onEndOfSpeech() {
-                audioLevel = 0f
-                if (phase == VoicePhase.LISTENING) phase = VoicePhase.THINKING
-            }
-
-            override fun onError(error: Int) {
-                audioLevel = 0f
-                if (isMuted) return
-                when (error) {
-                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                        scope.launch {
-                            delay(350L)
-                            if (!isMuted && phase != VoicePhase.SPEAKING && phase != VoicePhase.THINKING) {
-                                startListeningInternal(selectedLang)
-                            }
-                        }
-                    }
-                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                        statusError = "Microphone permission denied."
-                        phase = VoicePhase.MUTED
-                    }
-                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
-                        statusError = "Network needed for speech recognition. Tap a quick chip below."
-                        phase = VoicePhase.MUTED
-                    }
-                    else -> {
-                        scope.launch {
-                            delay(400L)
-                            if (!isMuted && phase == VoicePhase.LISTENING) startListeningInternal(selectedLang)
-                        }
-                    }
-                }
-            }
-
-            override fun onResults(results: Bundle?) {
-                audioLevel = 0f
-                val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                if (!best.isNullOrBlank()) {
-                    executeLiveTurn(best)
-                } else if (!isMuted) {
-                    startListeningInternal(selectedLang)
-                }
-            }
-
-            override fun onPartialResults(partialResults: Bundle?) {
-                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                if (!partial.isNullOrBlank()) partialText = partial
-            }
-
-            override fun onEvent(eventType: Int, params: Bundle?) = Unit
-        })
+    DisposableEffect(Unit) {
         onDispose {
             runCatching {
-                tts.stop()
-                tts.shutdown()
+                tts?.stop()
+                tts?.shutdown()
             }
             runCatching {
                 recognizer?.stopListening()
                 recognizer?.cancel()
                 recognizer?.destroy()
             }
+            recognizer = null
         }
     }
 
     LaunchedEffect(hasPermission) {
-        if (hasPermission && recognizer != null) {
+        if (hasPermission) {
             startListeningInternal(selectedLang)
-        } else if (!hasPermission) {
-            permLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            statusError = "Tap Enable Microphone to speak, or tap a quick command chip below."
+            phase = VoicePhase.MUTED
         }
     }
 
@@ -430,6 +499,7 @@ fun VoiceListeningOverlay(
     Dialog(
         onDismissRequest = {
             stopSpeaking()
+            runCatching { recognizer?.cancel() }
             onDismiss()
         },
         properties = DialogProperties(
@@ -482,7 +552,7 @@ fun VoiceListeningOverlay(
                                 VoicePhase.LISTENING -> "Auto-send on pause · continuous loop"
                                 VoicePhase.THINKING -> "Thinking & checking tools…"
                                 VoicePhase.SPEAKING -> "Speaking · tap robot to interrupt"
-                                VoicePhase.MUTED -> "Paused"
+                                VoicePhase.MUTED -> if (hasPermission) "Paused" else "Microphone permission needed"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = AuroraLavender
@@ -491,6 +561,7 @@ fun VoiceListeningOverlay(
                     Surface(
                         onClick = {
                             stopSpeaking()
+                            runCatching { recognizer?.cancel() }
                             onDismiss()
                         },
                         shape = CircleShape,
@@ -520,7 +591,7 @@ fun VoiceListeningOverlay(
                                 selectedLang = lang
                                 stopSpeaking()
                                 if (hasPermission && !isMuted) {
-                                    recognizer?.cancel()
+                                    runCatching { recognizer?.cancel() }
                                     startListeningInternal(lang)
                                 }
                             },
@@ -564,11 +635,10 @@ fun VoiceListeningOverlay(
                             else -> 0.1f
                         },
                         onOrbClick = {
-                            // Barge-in: immediately interrupt TTS and listen!
                             isMuted = false
                             stopSpeaking()
                             if (hasPermission) startListeningInternal(selectedLang)
-                            else permLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            else runCatching { permLauncher.launch(Manifest.permission.RECORD_AUDIO) }
                         }
                     )
 
@@ -593,7 +663,7 @@ fun VoiceListeningOverlay(
                             }
                             VoicePhase.THINKING -> "Running Salik…"
                             VoicePhase.SPEAKING -> "Tap robot to interrupt & speak"
-                            VoicePhase.MUTED -> "Muted — tap Resume to continue"
+                            VoicePhase.MUTED -> if (hasPermission) "Muted — tap Resume to continue" else "Tap Enable Mic to speak"
                         },
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                         color = if (phase == VoicePhase.MUTED) MaterialTheme.colorScheme.onSurfaceVariant else AuroraLavender,
@@ -601,7 +671,7 @@ fun VoiceListeningOverlay(
                     )
                 }
 
-                // Transcript + quick one-tap live chips (auto-execute hands-free!)
+                // Transcript + quick one-tap live chips
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(24.dp),
@@ -646,7 +716,7 @@ fun VoiceListeningOverlay(
                                 Surface(
                                     onClick = {
                                         stopSpeaking()
-                                        recognizer?.cancel()
+                                        runCatching { recognizer?.cancel() }
                                         executeLiveTurn(chip)
                                     },
                                     shape = RoundedCornerShape(999.dp),
@@ -671,7 +741,7 @@ fun VoiceListeningOverlay(
                     }
                 }
 
-                // Bottom hands-free controls: Mute/Resume + End
+                // Bottom hands-free controls: Enable Mic / Mute / Resume + End
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -681,27 +751,33 @@ fun VoiceListeningOverlay(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            isMuted = !isMuted
-                            if (isMuted) {
-                                stopSpeaking()
-                                recognizer?.cancel()
-                                phase = VoicePhase.MUTED
-                            } else if (hasPermission) {
-                                startListeningInternal(selectedLang)
+                            if (!hasPermission) {
+                                runCatching { permLauncher.launch(Manifest.permission.RECORD_AUDIO) }
                             } else {
-                                permLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                isMuted = !isMuted
+                                if (isMuted) {
+                                    stopSpeaking()
+                                    runCatching { recognizer?.cancel() }
+                                    phase = VoicePhase.MUTED
+                                } else {
+                                    startListeningInternal(selectedLang)
+                                }
                             }
                         },
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.heightIn(min = 52.dp).weight(1f).testTag("voice_overlay_mute_button")
                     ) {
                         Icon(
-                            imageVector = if (isMuted) Icons.Outlined.Mic else Icons.Outlined.MicOff,
+                            imageVector = if (!hasPermission || isMuted) Icons.Outlined.Mic else Icons.Outlined.MicOff,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = if (isMuted) "Resume" else "Mute",
+                            text = when {
+                                !hasPermission -> "Enable Mic"
+                                isMuted -> "Resume"
+                                else -> "Mute"
+                            },
                             modifier = Modifier.padding(start = 6.dp),
                             maxLines = 1,
                             softWrap = false
@@ -711,7 +787,7 @@ fun VoiceListeningOverlay(
                     Button(
                         onClick = {
                             stopSpeaking()
-                            recognizer?.cancel()
+                            runCatching { recognizer?.cancel() }
                             onDismiss()
                         },
                         shape = RoundedCornerShape(999.dp),

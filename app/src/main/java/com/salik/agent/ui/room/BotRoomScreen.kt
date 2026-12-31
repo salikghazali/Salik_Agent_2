@@ -3,6 +3,7 @@ package com.salik.agent.ui.room
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import com.salik.agent.core.util.safeStartActivity
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -276,11 +277,11 @@ fun BotRoomScreen(
                         checked = bubbleEnabled,
                         onCheckedChange = { enable ->
                             if (enable && !Settings.canDrawOverlays(context)) {
-                                context.startActivity(
+                                context.safeStartActivity(
                                     Intent(
                                         Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                                         Uri.parse("package:${context.packageName}")
-                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
                                 )
                             } else {
                                 appGraph.assistantBubble.setVisible(enable)

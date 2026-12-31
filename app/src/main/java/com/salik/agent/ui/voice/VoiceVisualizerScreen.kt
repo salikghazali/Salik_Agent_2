@@ -1,9 +1,12 @@
 package com.salik.agent.ui.voice
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -25,8 +28,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -108,18 +110,25 @@ fun VoiceVisualizerScreen(
     var transcript by remember { mutableStateOf("") }
     var statusText by remember { mutableStateOf<String?>(null) }
 
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var hasMicPermission by remember {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                PackageManager.PERMISSION_GRANTED
+            runCatching {
+                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                    PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false)
         )
     }
+    var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
 
-    val recognizer = remember(context) {
-        if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            SpeechRecognizer.createSpeechRecognizer(context)
-        } else {
-            null
+    val intentSpeechLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+            if (!spoken.isNullOrBlank()) transcript = spoken
         }
     }
 
@@ -163,9 +172,69 @@ fun VoiceVisualizerScreen(
         activeDemoPhrase = null
     }
 
+    fun ensureRecognizer(): SpeechRecognizer? {
+        if (!hasMicPermission) return null
+        recognizer?.let { return it }
+        val available = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
+        if (!available) return null
+        val created = runCatching {
+            SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
+        }.getOrNull() ?: return null
+        runCatching {
+            created.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    mainHandler.post { isListening = true; statusText = null }
+                }
+                override fun onBeginningOfSpeech() {
+                    mainHandler.post { isListening = true }
+                }
+                override fun onRmsChanged(rmsdB: Float) {
+                    mainHandler.post { audioLevel = ((rmsdB + 2f) / 11f).coerceIn(0f, 1f) }
+                }
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() {
+                    mainHandler.post { isListening = false; audioLevel = 0f }
+                }
+                override fun onError(error: Int) {
+                    mainHandler.post {
+                        isListening = false
+                        audioLevel = 0f
+                        statusText = when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH -> "No speech detected — tap Listen or try a Demo Preview phrase."
+                            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
+                                hasMicPermission = false
+                                "Microphone permission required. Tap Listen Live to grant."
+                            }
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+                                "Offline/network issue for speech recognition. Try Demo Preview below."
+                            else -> "Microphone error ($error). Try again or enable Demo Preview."
+                        }
+                    }
+                }
+                override fun onResults(results: Bundle?) {
+                    mainHandler.post {
+                        isListening = false
+                        audioLevel = 0f
+                        val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        if (!best.isNullOrBlank()) transcript = best
+                    }
+                }
+                override fun onPartialResults(partialResults: Bundle?) {
+                    mainHandler.post {
+                        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        if (!partial.isNullOrBlank()) transcript = partial
+                    }
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            })
+        }
+        recognizer = created
+        return created
+    }
+
     fun startRealListening(lang: AppLanguage) {
-        if (recognizer == null) {
-            statusText = "Speech service unavailable — switch on Demo Preview to test visualizer."
+        if (!hasMicPermission) {
+            statusText = "Microphone permission required. Tap Listen Live to grant."
             return
         }
         statusText = null
@@ -182,9 +251,17 @@ fun VoiceVisualizerScreen(
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
         }
+        val activeRecognizer = ensureRecognizer()
+        if (activeRecognizer == null) {
+            runCatching { intentSpeechLauncher.launch(intent) }
+                .onFailure {
+                    statusText = "Speech service unavailable — switch on Demo Preview to test visualizer."
+                }
+            return
+        }
         runCatching {
             SalikFeedback.triggerForState(context, com.salik.agent.ui.components.RobotState.LISTENING)
-            recognizer.startListening(intent)
+            activeRecognizer.startListening(intent)
             isListening = true
         }.onFailure {
             isListening = false
@@ -200,41 +277,14 @@ fun VoiceVisualizerScreen(
         else statusText = "Microphone permission denied. You can enable Demo Preview to test visually."
     }
 
-    DisposableEffect(recognizer) {
-        recognizer?.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) { isListening = true; statusText = null }
-            override fun onBeginningOfSpeech() { isListening = true }
-            override fun onRmsChanged(rmsdB: Float) { audioLevel = ((rmsdB + 2f) / 11f).coerceIn(0f, 1f) }
-            override fun onBufferReceived(buffer: ByteArray?) = Unit
-            override fun onEndOfSpeech() { isListening = false; audioLevel = 0f }
-            override fun onError(error: Int) {
-                isListening = false
-                audioLevel = 0f
-                statusText = when (error) {
-                    SpeechRecognizer.ERROR_NO_MATCH -> "No speech detected — tap Listen or try a Demo Preview phrase."
-                    SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
-                        "Offline/network issue for speech recognition. Try Demo Preview below."
-                    else -> "Microphone error ($error). Try again."
-                }
-            }
-            override fun onResults(results: Bundle?) {
-                isListening = false
-                audioLevel = 0f
-                val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                if (!best.isNullOrBlank()) transcript = best
-            }
-            override fun onPartialResults(partialResults: Bundle?) {
-                val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
-                if (!partial.isNullOrBlank()) transcript = partial
-            }
-            override fun onEvent(eventType: Int, params: Bundle?) = Unit
-        })
+    DisposableEffect(Unit) {
         onDispose {
             runCatching {
                 recognizer?.stopListening()
                 recognizer?.cancel()
                 recognizer?.destroy()
             }
+            recognizer = null
         }
     }
 
@@ -512,13 +562,14 @@ fun VoiceVisualizerScreen(
                 }
             }
 
-            // Bilingual sample command chips (run demo simulation or prefill directly)
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 2.dp),
+            // Bilingual sample command chips (horizontalScroll avoids nested Lazy inside verticalScroll)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                itemsIndexed(demoPhrases) { index, phrase ->
+                demoPhrases.forEachIndexed { index, phrase ->
                     Surface(
                         onClick = {
                             if (demoPreviewMode) {

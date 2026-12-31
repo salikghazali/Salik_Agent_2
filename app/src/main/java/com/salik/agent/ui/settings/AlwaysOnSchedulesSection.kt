@@ -3,6 +3,7 @@ package com.salik.agent.ui.settings
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import com.salik.agent.core.util.safeStartActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -111,9 +112,8 @@ fun AlwaysOnSchedulesSection() {
                 ) { Text("Stop") }
                 OutlinedButton(
                     onClick = {
-                        context.startActivity(
+                        context.safeStartActivity(
                             Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         )
                     },
                     modifier = Modifier.heightIn(min = 48.dp)
@@ -161,11 +161,11 @@ fun AlwaysOnSchedulesSection() {
                     checked = bubbleVisible,
                     onCheckedChange = { enable ->
                         if (enable && !Settings.canDrawOverlays(context)) {
-                            context.startActivity(
+                            context.safeStartActivity(
                                 Intent(
                                     Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                                     Uri.parse("package:${context.packageName}")
-                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
                             )
                         } else {
                             appGraph.assistantBubble.setVisible(enable)

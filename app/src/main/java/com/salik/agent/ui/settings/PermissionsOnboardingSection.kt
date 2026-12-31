@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import com.salik.agent.core.util.safeStartActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -118,7 +119,9 @@ fun PermissionsOnboardingSection() {
                 openLabel = strings.permissionsOpenAction,
                 testTag = "perm_open_accessibility",
                 onOpen = {
-                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    context.safeStartActivity(
+                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    )
                 }
             )
 
@@ -132,11 +135,11 @@ fun PermissionsOnboardingSection() {
                 openLabel = strings.permissionsOpenAction,
                 testTag = "perm_open_overlay",
                 onOpen = {
-                    context.startActivity(
+                    context.safeStartActivity(
                         Intent(
                             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                             Uri.parse("package:${context.packageName}")
-                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
                     )
                 }
             )
@@ -165,8 +168,7 @@ fun PermissionsOnboardingSection() {
                 onOpen = {
                     val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                         .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(intent)
+                    context.safeStartActivity(intent)
                 }
             )
 
@@ -285,10 +287,10 @@ private fun PermissionRow(
 }
 
 private fun openAppDetails(context: Context) {
-    context.startActivity(
+    context.safeStartActivity(
         Intent(
             Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
             Uri.parse("package:${context.packageName}")
-        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     )
 }

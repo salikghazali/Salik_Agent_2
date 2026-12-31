@@ -1,5 +1,6 @@
 package com.salik.agent.service.live
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,13 +8,16 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.salik.agent.MainActivity
 import com.salik.agent.R
 import com.salik.agent.SalikApp
+import com.salik.agent.core.logging.EncryptedLogExporter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,7 +27,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Foreground service (type: microphone) started ONLY while the user initiates Live voice
- * from the visible app. Shows an ongoing notification with Mute and Stop actions.
+ * from the visible app. Fully guarded against API 34-36 SecurityException /
+ * ForegroundServiceStartNotAllowedException / IllegalStateException.
  */
 class LiveVoiceService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -31,34 +36,63 @@ class LiveVoiceService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        ensureChannel()
+        runCatching { ensureChannel() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val liveClient = (application as SalikApp).appGraph.liveClient
+        val liveClient = (application as? SalikApp)?.appGraph?.liveClient
+        if (liveClient == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_STOP -> {
-                liveClient.stopSession()
+                runCatching { liveClient.stopSession() }
+                runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE_MUTE -> {
-                liveClient.toggleMute()
-                updateNotification(liveClient.uiState.value.muted)
+                runCatching {
+                    liveClient.toggleMute()
+                    updateNotification(liveClient.uiState.value.muted)
+                }
                 return START_NOT_STICKY
             }
             ACTION_START -> {
-                val notification = buildNotification(isMuted = liveClient.uiState.value.muted)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                    )
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
+                val hasMic = ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!hasMic) {
+                    EncryptedLogExporter.record("LiveService", "Missing RECORD_AUDIO; staying idle", level = "WARN")
+                    stopSelf()
+                    return START_NOT_STICKY
                 }
-                liveClient.startSession()
+
+                val notification = buildNotification(isMuted = liveClient.uiState.value.muted)
+                val fgResult = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        startForeground(
+                            NOTIFICATION_ID,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                        )
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification)
+                    }
+                }
+                if (fgResult.isFailure) {
+                    EncryptedLogExporter.record(
+                        "LiveService",
+                        "Foreground start failed: ${fgResult.exceptionOrNull()?.message}",
+                        level = "WARN"
+                    )
+                    // Still attempt graceful stop without crashing the process
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                runCatching { liveClient.startSession() }
                 observeLiveState(liveClient)
             }
         }
@@ -70,10 +104,10 @@ class LiveVoiceService : Service() {
         stateJob = serviceScope.launch {
             liveClient.uiState.collect { st ->
                 if (st.connectionState == LiveConnectionState.STOPPED) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                     stopSelf()
                 } else {
-                    updateNotification(st.muted)
+                    runCatching { updateNotification(st.muted) }
                 }
             }
         }
@@ -143,14 +177,33 @@ class LiveVoiceService : Service() {
         const val ACTION_STOP = "com.salik.agent.live.STOP"
         const val ACTION_TOGGLE_MUTE = "com.salik.agent.live.TOGGLE_MUTE"
 
-        fun start(context: Context) {
+        fun start(context: Context): Boolean {
+            val hasMic = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasMic) return false
             val intent = Intent(context, LiveVoiceService::class.java).setAction(ACTION_START)
-            context.startForegroundService(intent)
+            return runCatching {
+                context.startForegroundService(intent)
+                true
+            }.getOrElse { err ->
+                EncryptedLogExporter.record(
+                    "LiveService",
+                    "startForegroundService blocked: ${err.message}",
+                    level = "WARN"
+                )
+                false
+            }
         }
 
         fun stop(context: Context) {
             val intent = Intent(context, LiveVoiceService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+            runCatching {
+                context.startService(intent)
+            }.onFailure {
+                runCatching { context.stopService(intent) }
+            }
         }
     }
 }

@@ -235,9 +235,15 @@ object SmsExpenseParser {
 
     /**
      * Reads SMS inbox strictly on-device when READ_SMS permission has been granted.
-     * Caller MUST check permission before invoking.
+     * Returns an empty list safely if permission is missing or the device throws.
      */
     fun readFromDevice(context: Context, maxScan: Int = 300): Pair<List<ParsedTransaction>, Int> {
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.READ_SMS
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted) return emptyList<ParsedTransaction>() to 0
+
         val parsed = mutableListOf<ParsedTransaction>()
         var skippedOtp = 0
         runCatching {
@@ -261,15 +267,18 @@ object SmsExpenseParser {
                 var count = 0
                 while (cursor.moveToNext() && count < maxScan) {
                     count++
-                    val id = if (idIdx >= 0) cursor.getString(idIdx).orEmpty() else "$count"
-                    val sender = if (addrIdx >= 0) cursor.getString(addrIdx).orEmpty() else "SMS"
-                    val body = if (bodyIdx >= 0) cursor.getString(bodyIdx).orEmpty() else ""
-                    val dateMs = if (dateIdx >= 0) cursor.getLong(dateIdx) else System.currentTimeMillis()
-                    if (isOtpOrSensitive(body)) {
-                        skippedOtp++
-                        continue
+                    runCatching {
+                        val id = if (idIdx >= 0) cursor.getString(idIdx).orEmpty() else "$count"
+                        val sender = if (addrIdx >= 0) cursor.getString(addrIdx).orEmpty() else "SMS"
+                        val body = if (bodyIdx >= 0) cursor.getString(bodyIdx).orEmpty() else ""
+                        val dateMs = if (dateIdx >= 0) cursor.getLong(dateIdx) else System.currentTimeMillis()
+                        if (body.isBlank()) return@runCatching
+                        if (isOtpOrSensitive(body)) {
+                            skippedOtp++
+                            return@runCatching
+                        }
+                        parseMessage(id.ifBlank { "sms_$count" }, sender, body, dateMs)?.let { parsed.add(it) }
                     }
-                    parseMessage(id, sender, body, dateMs)?.let { parsed.add(it) }
                 }
             }
         }
