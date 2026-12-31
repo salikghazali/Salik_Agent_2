@@ -144,6 +144,7 @@ fun SettingsScreen(
                         SettingsAppearanceSection(
                             preferences = current.preferences,
                             onSelectTheme = viewModel::setThemeMode,
+                            onSelectPalette = viewModel::setThemePalette,
                             onToggleDynamicColor = viewModel::setDynamicColor,
                             onSelectLanguage = viewModel::setLanguage
                         )

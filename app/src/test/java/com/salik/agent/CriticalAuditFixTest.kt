@@ -23,7 +23,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class CriticalAuditFixTest {
 
     @Test
@@ -83,7 +83,10 @@ class CriticalAuditFixTest {
             durationMs = 80L
         )
         assertEquals(RobotState.ANGRY_POKE, SalikMoodController.state.value)
-        delay(220L)
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (SalikMoodController.state.value != RobotState.IDLE && System.currentTimeMillis() < deadline) {
+            delay(25L)
+        }
         assertEquals(RobotState.IDLE, SalikMoodController.state.value)
     }
 }

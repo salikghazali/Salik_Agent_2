@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.salik.agent.data.model.AppLanguage
+import com.salik.agent.data.model.AppPalette
 import com.salik.agent.data.model.ThemeMode
 import com.salik.agent.ui.components.RobotState
 import com.salik.agent.ui.components.SalikMoodColor
@@ -137,6 +138,7 @@ private val SalikShapes = Shapes(
 @Composable
 fun SalikTheme(
     themeMode: ThemeMode = ThemeMode.LIGHT,
+    themePalette: AppPalette = AppPalette.AURORA,
     dynamicColor: Boolean = false,
     language: AppLanguage = AppLanguage.ENGLISH,
     content: @Composable () -> Unit
@@ -152,8 +154,63 @@ fun SalikTheme(
     val colorScheme = when {
         useDynamic && isDark -> dynamicDarkColorScheme(context)
         useDynamic && !isDark -> dynamicLightColorScheme(context)
-        isDark -> SalikDarkColorScheme
-        else -> SalikLightColorScheme
+        isDark -> when (themePalette) {
+            AppPalette.AURORA -> SalikDarkColorScheme
+            AppPalette.CALM_TEAL -> SalikDarkColorScheme.copy(
+                primary = TealDarkPrimary,
+                onPrimary = TealDarkOnPrimary,
+                primaryContainer = TealDarkPrimaryContainer,
+                onPrimaryContainer = TealDarkOnPrimaryContainer,
+                secondary = TealDarkSecondary,
+                secondaryContainer = TealDarkSecondaryContainer,
+                onSecondaryContainer = TealDarkOnSecondaryContainer
+            )
+            AppPalette.MIDNIGHT_INDIGO -> SalikDarkColorScheme.copy(
+                primary = IndigoDarkPrimary,
+                onPrimary = IndigoDarkOnPrimary,
+                primaryContainer = IndigoDarkPrimaryContainer,
+                onPrimaryContainer = IndigoDarkOnPrimaryContainer,
+                secondary = IndigoDarkSecondary,
+                secondaryContainer = IndigoDarkSecondaryContainer,
+                onSecondaryContainer = IndigoDarkOnSecondaryContainer
+            )
+            AppPalette.SUNSET_AMBER -> SalikDarkColorScheme.copy(
+                primary = AmberDarkPrimary,
+                onPrimary = AmberDarkOnPrimary,
+                primaryContainer = AmberDarkPrimaryContainer,
+                onPrimaryContainer = AmberDarkOnPrimaryContainer,
+                secondary = AmberDarkSecondary,
+                secondaryContainer = AmberDarkSecondaryContainer,
+                onSecondaryContainer = AmberDarkOnSecondaryContainer
+            )
+        }
+        else -> when (themePalette) {
+            AppPalette.AURORA -> SalikLightColorScheme
+            AppPalette.CALM_TEAL -> SalikLightColorScheme.copy(
+                primary = TealLightPrimary,
+                primaryContainer = TealLightPrimaryContainer,
+                onPrimaryContainer = TealLightOnPrimaryContainer,
+                secondary = TealLightSecondary,
+                secondaryContainer = TealLightSecondaryContainer,
+                onSecondaryContainer = TealLightOnSecondaryContainer
+            )
+            AppPalette.MIDNIGHT_INDIGO -> SalikLightColorScheme.copy(
+                primary = IndigoLightPrimary,
+                primaryContainer = IndigoLightPrimaryContainer,
+                onPrimaryContainer = IndigoLightOnPrimaryContainer,
+                secondary = IndigoLightSecondary,
+                secondaryContainer = IndigoLightSecondaryContainer,
+                onSecondaryContainer = IndigoLightOnSecondaryContainer
+            )
+            AppPalette.SUNSET_AMBER -> SalikLightColorScheme.copy(
+                primary = AmberLightPrimary,
+                primaryContainer = AmberLightPrimaryContainer,
+                onPrimaryContainer = AmberLightOnPrimaryContainer,
+                secondary = AmberLightSecondary,
+                secondaryContainer = AmberLightSecondaryContainer,
+                onSecondaryContainer = AmberLightOnSecondaryContainer
+            )
+        }
     }
 
     // Reactive global mood color synchronization (Theme + Live Robot Mood)
@@ -161,7 +218,7 @@ fun SalikTheme(
     val rawMoodPalette = resolveMoodPalette(
         state = activeMoodState,
         defaultPrimary = colorScheme.primary,
-        defaultSecondary = if (useDynamic) colorScheme.secondary else AuroraRingCyan
+        defaultSecondary = if (useDynamic || themePalette != AppPalette.AURORA) colorScheme.secondary else AuroraRingCyan
     )
     val animRimStart by animateColorAsState(rawMoodPalette.rimStart, tween(450), label = "global_rim_start")
     val animRimEnd by animateColorAsState(rawMoodPalette.rimEnd, tween(450), label = "global_rim_end")
@@ -177,30 +234,42 @@ fun SalikTheme(
     )
 
     val glassTokens = if (isDark) {
+        val (pGlowTop, pGlowBottom, pBubble) = when (themePalette) {
+            AppPalette.AURORA -> Triple(DarkGlowTop, DarkGlowBottom, Color(0xFF312A5E))
+            AppPalette.CALM_TEAL -> Triple(TealDarkGlowTop, TealDarkGlowBottom, TealDarkUserBubble)
+            AppPalette.MIDNIGHT_INDIGO -> Triple(IndigoDarkGlowTop, IndigoDarkGlowBottom, IndigoDarkUserBubble)
+            AppPalette.SUNSET_AMBER -> Triple(AmberDarkGlowTop, AmberDarkGlowBottom, AmberDarkUserBubble)
+        }
         GlassTokens(
             cardFill = if (useDynamic) colorScheme.surfaceVariant.copy(alpha = 0.78f) else DarkGlassCard.copy(alpha = 0.92f),
             cardBorder = if (useDynamic) colorScheme.outline.copy(alpha = 0.4f) else DarkGlassBorder.copy(alpha = 0.65f),
-            glowTop = if (useDynamic) colorScheme.primaryContainer.copy(alpha = 0.35f) else DarkGlowTop,
-            glowBottom = if (useDynamic) colorScheme.secondaryContainer.copy(alpha = 0.30f) else DarkGlowBottom,
+            glowTop = if (useDynamic) colorScheme.primaryContainer.copy(alpha = 0.35f) else pGlowTop,
+            glowBottom = if (useDynamic) colorScheme.secondaryContainer.copy(alpha = 0.30f) else pGlowBottom,
             warningText = DarkWarning,
             warningContainer = DarkWarningContainer,
             ctaFill = Color(0xFFF8FAFC),
             ctaContent = Color(0xFF0F172A),
-            userBubbleFill = Color(0xFF312A5E),
+            userBubbleFill = if (useDynamic) colorScheme.primaryContainer else pBubble,
             userBubbleText = Color(0xFFF1F5F9),
             isDark = true
         )
     } else {
+        val (pGlowTop, pGlowBottom, pBubble) = when (themePalette) {
+            AppPalette.AURORA -> Triple(AuroraGlowSky, AuroraGlowMint, AuroraUserBubble)
+            AppPalette.CALM_TEAL -> Triple(TealLightGlowTop, TealLightGlowBottom, TealLightUserBubble)
+            AppPalette.MIDNIGHT_INDIGO -> Triple(IndigoLightGlowTop, IndigoLightGlowBottom, IndigoLightUserBubble)
+            AppPalette.SUNSET_AMBER -> Triple(AmberLightGlowTop, AmberLightGlowBottom, AmberLightUserBubble)
+        }
         GlassTokens(
             cardFill = if (useDynamic) colorScheme.surface.copy(alpha = 0.93f) else LightGlassCard.copy(alpha = 0.94f),
             cardBorder = if (useDynamic) colorScheme.outline.copy(alpha = 0.25f) else LightGlassBorder.copy(alpha = 0.65f),
-            glowTop = if (useDynamic) colorScheme.primaryContainer.copy(alpha = 0.50f) else AuroraGlowSky,
-            glowBottom = if (useDynamic) colorScheme.secondaryContainer.copy(alpha = 0.45f) else AuroraGlowMint,
+            glowTop = if (useDynamic) colorScheme.primaryContainer.copy(alpha = 0.50f) else pGlowTop,
+            glowBottom = if (useDynamic) colorScheme.secondaryContainer.copy(alpha = 0.45f) else pGlowBottom,
             warningText = LightWarning,
             warningContainer = LightWarningContainer,
             ctaFill = AuroraJetBlack,
             ctaContent = Color.White,
-            userBubbleFill = AuroraUserBubble,
+            userBubbleFill = if (useDynamic) colorScheme.primaryContainer else pBubble,
             userBubbleText = Color(0xFF1E293B),
             isDark = false
         )

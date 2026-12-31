@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -505,7 +505,7 @@ fun VoiceVisualizerScreen(
                 contentPadding = PaddingValues(horizontal = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(demoPhrases) { phrase ->
+                itemsIndexed(demoPhrases) { index, phrase ->
                     Surface(
                         onClick = {
                             if (demoPreviewMode) {
@@ -517,7 +517,7 @@ fun VoiceVisualizerScreen(
                         shape = RoundedCornerShape(999.dp),
                         color = glass.cardFill,
                         shadowElevation = if (glass.isDark) 0.dp else 2.dp,
-                        modifier = Modifier.heightIn(min = 48.dp)
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("visualizer_chip_$index")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),

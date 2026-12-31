@@ -31,7 +31,7 @@ import androidx.compose.material.icons.outlined.NorthEast
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -88,7 +88,7 @@ private val PluginItems = listOf(
     PluginCatalogItem("todo_center", "Productivity", "To-do Center", "Agent tasks & routines.", Icons.Outlined.CheckBox, PastelMintBg, PastelMintInk, PluginTarget.TASKS),
     PluginCatalogItem("info_inbox", "Connectors", "Info Inbox", "Opt-in notifications hub.", Icons.Outlined.Inbox, PastelAmberBg, PastelAmberInk, PluginTarget.SETTINGS),
     PluginCatalogItem("schedules", "Productivity", "Schedules", "Automated WorkManager.", Icons.Outlined.CalendarToday, PastelLavenderBg, PastelLavenderInk, PluginTarget.SETTINGS),
-    PluginCatalogItem("telegram_sync", "Connectors", "Telegram Bot", "BotFather 10-min pair.", Icons.Outlined.Send, PastelSkyBg, PastelSkyInk, PluginTarget.SETTINGS),
+    PluginCatalogItem("telegram_sync", "Connectors", "Telegram Bot", "BotFather 10-min pair.", Icons.AutoMirrored.Outlined.Send, PastelSkyBg, PastelSkyInk, PluginTarget.SETTINGS),
     PluginCatalogItem("web_search", "News", "Web Search", "Keyless DuckDuckGo.", Icons.Outlined.Public, PastelMintBg, PastelMintInk, PluginTarget.CHAT),
     PluginCatalogItem("skill_catalog", "Productivity", "Skill Catalog", "Curated SKILL.md store.", Icons.Outlined.AutoAwesome, PastelLavenderBg, PastelLavenderInk, PluginTarget.AGENTS),
     PluginCatalogItem("safety_tools", "Safety", "Tool Controls", "R0-R5 risk policy hub.", Icons.Outlined.Shield, PastelSkyBg, PastelSkyInk, PluginTarget.TOOLS),

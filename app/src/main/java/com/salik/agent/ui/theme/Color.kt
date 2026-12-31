@@ -95,3 +95,75 @@ val LightWarning = Color(0xFFB45309)
 val LightWarningContainer = Color(0xFFFFF4DC)
 val LightGlowTop = AuroraGlowSky
 val LightGlowBottom = AuroraGlowMint
+
+// =============================================================================
+// Dynamic Palette 1 — Calm Teal
+// =============================================================================
+val TealLightPrimary = Color(0xFF0D9488)
+val TealLightPrimaryContainer = Color(0xFFCCFBF1)
+val TealLightOnPrimaryContainer = Color(0xFF115E59)
+val TealLightSecondary = Color(0xFF0284C7)
+val TealLightSecondaryContainer = Color(0xFFE0F2FE)
+val TealLightOnSecondaryContainer = Color(0xFF0C4A6E)
+val TealLightGlowTop = Color(0xFF99F6E4)
+val TealLightGlowBottom = Color(0xFFBAE6FD)
+val TealLightUserBubble = Color(0xFFCCFBF1)
+
+val TealDarkPrimary = Color(0xFF2DD4BF)
+val TealDarkOnPrimary = Color(0xFF042F2E)
+val TealDarkPrimaryContainer = Color(0xFF115E59)
+val TealDarkOnPrimaryContainer = Color(0xFFCCFBF1)
+val TealDarkSecondary = Color(0xFF38BDF8)
+val TealDarkSecondaryContainer = Color(0xFF0C4A6E)
+val TealDarkOnSecondaryContainer = Color(0xFFE0F2FE)
+val TealDarkGlowTop = Color(0xFF0E3B3E)
+val TealDarkGlowBottom = Color(0xFF102A3D)
+val TealDarkUserBubble = Color(0xFF134E4A)
+
+// =============================================================================
+// Dynamic Palette 2 — Midnight Indigo
+// =============================================================================
+val IndigoLightPrimary = Color(0xFF4F46E5)
+val IndigoLightPrimaryContainer = Color(0xFFE0E7FF)
+val IndigoLightOnPrimaryContainer = Color(0xFF312E81)
+val IndigoLightSecondary = Color(0xFF6366F1)
+val IndigoLightSecondaryContainer = Color(0xFFEEF2FF)
+val IndigoLightOnSecondaryContainer = Color(0xFF3730A3)
+val IndigoLightGlowTop = Color(0xFFC7D2FE)
+val IndigoLightGlowBottom = Color(0xFFDDD6FE)
+val IndigoLightUserBubble = Color(0xFFE0E7FF)
+
+val IndigoDarkPrimary = Color(0xFF818CF8)
+val IndigoDarkOnPrimary = Color(0xFF1E1B4B)
+val IndigoDarkPrimaryContainer = Color(0xFF312E81)
+val IndigoDarkOnPrimaryContainer = Color(0xFFE0E7FF)
+val IndigoDarkSecondary = Color(0xFFA5B4FC)
+val IndigoDarkSecondaryContainer = Color(0xFF252459)
+val IndigoDarkOnSecondaryContainer = Color(0xFFEEF2FF)
+val IndigoDarkGlowTop = Color(0xFF1E1F4B)
+val IndigoDarkGlowBottom = Color(0xFF151936)
+val IndigoDarkUserBubble = Color(0xFF2E2A6E)
+
+// =============================================================================
+// Dynamic Palette 3 — Sunset Amber
+// =============================================================================
+val AmberLightPrimary = Color(0xFFD97706)
+val AmberLightPrimaryContainer = Color(0xFFFEF3C7)
+val AmberLightOnPrimaryContainer = Color(0xFF78350F)
+val AmberLightSecondary = Color(0xFFEA580C)
+val AmberLightSecondaryContainer = Color(0xFFFFEDD5)
+val AmberLightOnSecondaryContainer = Color(0xFF7C2D12)
+val AmberLightGlowTop = Color(0xFFFDE68A)
+val AmberLightGlowBottom = Color(0xFFFED7AA)
+val AmberLightUserBubble = Color(0xFFFEF3C7)
+
+val AmberDarkPrimary = Color(0xFFFBBF24)
+val AmberDarkOnPrimary = Color(0xFF451A03)
+val AmberDarkPrimaryContainer = Color(0xFF78350F)
+val AmberDarkOnPrimaryContainer = Color(0xFFFEF3C7)
+val AmberDarkSecondary = Color(0xFFFB923C)
+val AmberDarkSecondaryContainer = Color(0xFF6B2D12)
+val AmberDarkOnSecondaryContainer = Color(0xFFFFEDD5)
+val AmberDarkGlowTop = Color(0xFF3D2912)
+val AmberDarkGlowBottom = Color(0xFF3A2014)
+val AmberDarkUserBubble = Color(0xFF5C3411)

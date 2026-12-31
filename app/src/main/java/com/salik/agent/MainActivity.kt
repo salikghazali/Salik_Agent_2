@@ -2,13 +2,13 @@ package com.salik.agent
 
 import android.graphics.Color
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.salik.agent.ui.i18n.LocalSalikStrings
 import com.salik.agent.ui.i18n.stringsFor
@@ -16,7 +16,7 @@ import com.salik.agent.ui.shell.SalikShell
 import com.salik.agent.ui.shell.SalikShellViewModel
 import com.salik.agent.ui.theme.SalikTheme
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val shellViewModel: SalikShellViewModel by viewModels {
         SalikShellViewModel.Factory((application as SalikApp).appGraph.settingsRepository)
@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LocalSalikStrings provides strings) {
                 SalikTheme(
                     themeMode = prefs.themeMode,
+                    themePalette = prefs.themePalette,
                     dynamicColor = prefs.dynamicColor,
                     language = prefs.language
                 ) {

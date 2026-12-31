@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.salik.agent.data.local.KeyVaultRepository
 import com.salik.agent.data.local.SettingsRepository
 import com.salik.agent.data.model.AppLanguage
+import com.salik.agent.data.model.AppPalette
 import com.salik.agent.data.model.LiveIdleTimeout
 import com.salik.agent.data.model.ThemeMode
 import com.salik.agent.data.model.UserPreferences
@@ -104,6 +105,10 @@ class SettingsViewModel(
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { settingsRepository.setThemeMode(mode) }
+    }
+
+    fun setThemePalette(palette: AppPalette) {
+        viewModelScope.launch { settingsRepository.setThemePalette(palette) }
     }
 
     fun setDynamicColor(enabled: Boolean) {

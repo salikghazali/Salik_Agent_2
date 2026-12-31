@@ -15,13 +15,13 @@ import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CardGiftcard
 import androidx.compose.material.icons.outlined.Checkroom
 import androidx.compose.material.icons.outlined.CleaningServices
-import androidx.compose.material.icons.outlined.CompareArrows
+import androidx.compose.material.icons.automirrored.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.DoNotDisturbOn
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.FactCheck
+import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.outlined.FitnessCenter
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.HomeRepairService
@@ -43,7 +43,7 @@ import androidx.compose.material.icons.outlined.Summarize
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Timeline
 import androidx.compose.material.icons.outlined.Translate
-import androidx.compose.material.icons.outlined.TrendingUp
+import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.outlined.Weekend
 import androidx.compose.material.icons.outlined.WorkOutline
@@ -231,7 +231,7 @@ object WhatICanDoCatalog {
         PromptTemplate(
             id = "life_compare_products",
             category = TemplateCategory.LIFESTYLE_SHOPPING,
-            icon = Icons.Outlined.CompareArrows,
+            icon = Icons.AutoMirrored.Outlined.CompareArrows,
             titleEn = "Compare products before buying",
             titleUr = "خریدنے سے پہلے موازنہ کریں",
             titleHi = "खरीदने से पहले उत्पादों की तुलना करें",
@@ -517,7 +517,7 @@ object WhatICanDoCatalog {
         PromptTemplate(
             id = "news_fact_check",
             category = TemplateCategory.NEWS_RESEARCH,
-            icon = Icons.Outlined.FactCheck,
+            icon = Icons.AutoMirrored.Outlined.FactCheck,
             titleEn = "Fact-check a claim or headline",
             titleUr = "کسی دعوے یا خبر کی تصدیق کریں",
             titleHi = "किसी दावे या खबर की तथ्य-जांच करें",
@@ -545,7 +545,7 @@ object WhatICanDoCatalog {
         PromptTemplate(
             id = "news_market_trends",
             category = TemplateCategory.NEWS_RESEARCH,
-            icon = Icons.Outlined.TrendingUp,
+            icon = Icons.AutoMirrored.Outlined.TrendingUp,
             titleEn = "Spot key industry trends",
             titleUr = "صنعت کے اہم رجحانات کا جائزہ",
             titleHi = "प्रमुख उद्योग रुझान जानें",
@@ -559,7 +559,7 @@ object WhatICanDoCatalog {
         PromptTemplate(
             id = "news_pros_cons",
             category = TemplateCategory.NEWS_RESEARCH,
-            icon = Icons.Outlined.CompareArrows,
+            icon = Icons.AutoMirrored.Outlined.CompareArrows,
             titleEn = "Weigh pros and cons of a decision",
             titleUr = "کسی فیصلے کے فوائد اور نقصانات",
             titleHi = "किसी निर्णय के लाभ और हानि तौलें",
@@ -833,7 +833,7 @@ object WhatICanDoCatalog {
         PromptTemplate(
             id = "sched_deadline_tracker",
             category = TemplateCategory.SCHEDULE_NOTES,
-            icon = Icons.Outlined.FactCheck,
+            icon = Icons.AutoMirrored.Outlined.FactCheck,
             titleEn = "List upcoming deadlines in order",
             titleUr = "آخری تاریخوں کی ترتیب وار فہرست",
             titleHi = "आगामी समयसीमाएं क्रम से दिखाएं",

@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.salik.agent.data.model.AppLanguage
+import com.salik.agent.data.model.AppPalette
 import com.salik.agent.data.model.AssistantPersona
 import com.salik.agent.data.model.LiveIdleTimeout
 import com.salik.agent.data.model.ThemeMode
@@ -32,6 +33,7 @@ class SettingsRepository(
             UserPreferences(
                 language = AppLanguage.fromCode(prefs[KEY_LANGUAGE]),
                 themeMode = ThemeMode.fromKey(prefs[KEY_THEME_MODE]),
+                themePalette = AppPalette.fromKey(prefs[KEY_THEME_PALETTE]),
                 dynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false,
                 textModel = UserPreferences.normalizeTextModel(prefs[KEY_TEXT_MODEL]),
                 liveModel = UserPreferences.normalizeLiveModel(prefs[KEY_LIVE_MODEL]),
@@ -51,6 +53,10 @@ class SettingsRepository(
 
     suspend fun setThemeMode(mode: ThemeMode) {
         dataStore.edit { it[KEY_THEME_MODE] = mode.storageKey }
+    }
+
+    suspend fun setThemePalette(palette: AppPalette) {
+        dataStore.edit { it[KEY_THEME_PALETTE] = palette.storageKey }
     }
 
     suspend fun setDynamicColor(enabled: Boolean) {
@@ -98,6 +104,7 @@ class SettingsRepository(
     companion object {
         private val KEY_LANGUAGE = stringPreferencesKey("language_code")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        private val KEY_THEME_PALETTE = stringPreferencesKey("theme_palette")
         private val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         private val KEY_TEXT_MODEL = stringPreferencesKey("text_model")
         private val KEY_LIVE_MODEL = stringPreferencesKey("live_model")

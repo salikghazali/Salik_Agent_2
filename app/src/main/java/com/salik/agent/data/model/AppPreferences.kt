@@ -24,6 +24,18 @@ enum class ThemeMode(val storageKey: String) {
     }
 }
 
+enum class AppPalette(val storageKey: String) {
+    AURORA("aurora"),
+    CALM_TEAL("calm_teal"),
+    MIDNIGHT_INDIGO("midnight_indigo"),
+    SUNSET_AMBER("sunset_amber");
+
+    companion object {
+        fun fromKey(key: String?): AppPalette =
+            entries.firstOrNull { it.storageKey == key } ?: AURORA
+    }
+}
+
 enum class LiveIdleTimeout(val minutes: Int?) {
     OFF(null),
     TWO_MIN(2),
@@ -92,6 +104,7 @@ enum class AssistantPersona(
 data class UserPreferences(
     val language: AppLanguage = AppLanguage.ENGLISH,
     val themeMode: ThemeMode = ThemeMode.LIGHT,
+    val themePalette: AppPalette = AppPalette.AURORA,
     val dynamicColor: Boolean = false,
     val textModel: String = DEFAULT_TEXT_MODEL,
     val liveModel: String = DEFAULT_LIVE_MODEL,
