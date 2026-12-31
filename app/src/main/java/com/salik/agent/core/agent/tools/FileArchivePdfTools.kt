@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import com.salik.agent.core.agent.AgentTool
 import com.salik.agent.core.agent.RiskTier
 import com.salik.agent.core.agent.ToolExecutionContext
@@ -278,9 +279,14 @@ class GeneratePdfTool(private val context: Context) : AgentTool {
                 fileName = fileName,
                 location = file.absolutePath,
                 sizeBytes = pdfBytes.size.toLong(),
-                uriString = Uri.fromFile(file).toString(),
+                uriString = fileToContentUri(context, file).toString(),
                 pdfBytes = pdfBytes
             )
+        }
+
+        fun fileToContentUri(context: Context, file: File): Uri {
+            val authority = "${context.packageName}.fileprovider"
+            return FileProvider.getUriForFile(context, authority, file)
         }
     }
 }

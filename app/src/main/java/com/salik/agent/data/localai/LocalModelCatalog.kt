@@ -91,12 +91,12 @@ object LocalModelCatalog {
             modelKey = "${LOCAL_MODEL_PREFIX}qwen2.5-0.5b-instruct",
             displayName = "Qwen 2.5 0.5B Instruct (Fast)",
             family = "LiteRT / MediaPipe · Compact Default",
-            fileName = "Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv4096.task",
-            downloadUrl = "https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct/resolve/main/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv4096.task",
-            approxSizeMb = 480L,
+            fileName = "Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task",
+            downloadUrl = "https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct/resolve/main/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task",
+            approxSizeMb = 547L,
             minRamGb = 3,
             isMediaPipeNative = true,
-            summary = "Fastest compact offline model for Urdu, Hindi, and English (~480 MB, low RAM).",
+            summary = "Fastest compact offline model for Urdu, Hindi, and English (~547 MB, low RAM).",
             isDefaultRecommended = true
         ),
         LocalModelSpec(

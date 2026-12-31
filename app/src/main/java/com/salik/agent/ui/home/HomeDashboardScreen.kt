@@ -774,14 +774,13 @@ private fun PastelStatTile(
 }
 
 @Composable
-private fun RecentActivityLogsCard(
+internal fun RecentActivityLogsCard(
     language: AppLanguage,
     onOpenTasks: () -> Unit
 ) {
     val glass = LocalGlassTokens.current
-    val entries = remember {
-        com.salik.agent.core.logging.EncryptedLogExporter.snapshotEntries().asReversed().take(5)
-    }
+    val allEntries by com.salik.agent.core.logging.EncryptedLogExporter.entriesFlow.collectAsStateWithLifecycle()
+    val entries = remember(allEntries) { allEntries.asReversed().take(5) }
     val timeFmt = remember { java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()) }
 
     GlassCard(

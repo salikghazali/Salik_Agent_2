@@ -748,8 +748,26 @@ fun ChatScreen(
                                     }
                                 },
                                 onOpenPdf = { meta ->
-                                    val targetUri = meta.uriString.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
-                                    if (targetUri != null) {
+                                    val parsedUri = meta.uriString.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                                    val targetUri = when {
+                                        parsedUri == null -> null
+                                        parsedUri.scheme == "file" -> parsedUri.path?.let { path ->
+                                            runCatching {
+                                                com.salik.agent.core.agent.tools.GeneratePdfTool.fileToContentUri(
+                                                    context,
+                                                    java.io.File(path)
+                                                )
+                                            }.getOrNull()
+                                        }
+                                        else -> parsedUri
+                                    }
+                                    if (targetUri == null) {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "PDF file is unavailable on this device.",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    } else {
                                         val openIntent = Intent(Intent.ACTION_VIEW).apply {
                                             setDataAndType(targetUri, "application/pdf")
                                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -760,19 +778,55 @@ fun ChatScreen(
                                                 putExtra(Intent.EXTRA_STREAM, targetUri)
                                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                             }
-                                            runCatching { context.startActivity(Intent.createChooser(share, "Open or Share PDF")) }
+                                            runCatching {
+                                                context.startActivity(Intent.createChooser(share, "Open or Share PDF"))
+                                            }.onFailure { shareErr ->
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    shareErr.message?.takeIf { it.isNotBlank() }?.let { "No PDF viewer available: $it" }
+                                                        ?: "No PDF viewer or share app available.",
+                                                    android.widget.Toast.LENGTH_LONG
+                                                ).show()
+                                            }
                                         }
                                     }
                                 },
                                 onSharePdf = { meta ->
-                                    val targetUri = meta.uriString.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
-                                    if (targetUri != null) {
+                                    val parsedUri = meta.uriString.takeIf { it.isNotBlank() }?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                                    val targetUri = when {
+                                        parsedUri == null -> null
+                                        parsedUri.scheme == "file" -> parsedUri.path?.let { path ->
+                                            runCatching {
+                                                com.salik.agent.core.agent.tools.GeneratePdfTool.fileToContentUri(
+                                                    context,
+                                                    java.io.File(path)
+                                                )
+                                            }.getOrNull()
+                                        }
+                                        else -> parsedUri
+                                    }
+                                    if (targetUri == null) {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "PDF file is unavailable to share.",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    } else {
                                         val share = Intent(Intent.ACTION_SEND).apply {
                                             type = "application/pdf"
                                             putExtra(Intent.EXTRA_STREAM, targetUri)
                                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                         }
-                                        runCatching { context.startActivity(Intent.createChooser(share, "Share PDF")) }
+                                        runCatching {
+                                            context.startActivity(Intent.createChooser(share, "Share PDF"))
+                                        }.onFailure { err ->
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                err.message?.takeIf { it.isNotBlank() }?.let { "Unable to share PDF: $it" }
+                                                    ?: "No app available to share this PDF.",
+                                                android.widget.Toast.LENGTH_LONG
+                                            ).show()
+                                        }
                                     }
                                 },
                                 onSwitchFastOfflineModel = viewModel::switchToFastOfflineModel,

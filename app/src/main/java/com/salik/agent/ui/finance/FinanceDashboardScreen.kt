@@ -62,12 +62,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.salik.agent.core.logging.EncryptedLogExporter
 import com.salik.agent.data.finance.FinancePeriod
+import com.salik.agent.data.finance.ManualTransactionStore
 import com.salik.agent.data.finance.ParsedTransaction
 import com.salik.agent.data.finance.SmsExpenseParser
 import com.salik.agent.data.finance.TxCategory
 import com.salik.agent.data.finance.TxType
+import com.salik.agent.data.finance.salikFinanceDataStore
 import com.salik.agent.ui.components.GlassCard
 import com.salik.agent.ui.theme.AuroraLavender
 import com.salik.agent.ui.theme.FreeGreen
@@ -79,7 +82,9 @@ import com.salik.agent.ui.theme.PastelMintBg
 import com.salik.agent.ui.theme.PastelMintInk
 import com.salik.agent.ui.theme.PastelPinkBg
 import com.salik.agent.ui.theme.PastelPinkInk
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.DecimalFormat
 import java.text.SimpleDateFormat
@@ -101,6 +106,8 @@ fun FinanceDashboardScreen(
 ) {
     val context = LocalContext.current
     val glass = LocalGlassTokens.current
+    val scope = rememberCoroutineScope()
+    val manualStore = remember(context) { ManualTransactionStore(context.applicationContext.salikFinanceDataStore) }
 
     var hasSmsPermission by remember {
         mutableStateOf(
@@ -117,10 +124,16 @@ fun FinanceDashboardScreen(
 
     var selectedPeriod by remember { mutableStateOf(FinancePeriod.THIS_MONTH) }
     var smsTransactions by remember { mutableStateOf<List<ParsedTransaction>>(emptyList()) }
-    var manualTransactions by remember { mutableStateOf<List<ParsedTransaction>>(emptyList()) }
+    val manualTransactions by manualStore.transactionsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     var skippedOtpCount by remember { mutableIntStateOf(0) }
     var isScanning by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(manualTransactions.isNotEmpty()) {
+        if (manualTransactions.isNotEmpty()) {
+            previewOrManualMode = true
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -577,7 +590,7 @@ fun FinanceDashboardScreen(
         AddManualTransactionDialog(
             onDismiss = { showAddEntryDialog = false },
             onSave = { tx ->
-                manualTransactions = listOf(tx) + manualTransactions
+                scope.launch { manualStore.add(tx) }
                 previewOrManualMode = true
                 showAddEntryDialog = false
                 EncryptedLogExporter.record("Finance", "Added manual ${tx.type.name.lowercase()} (${tx.category.label})")

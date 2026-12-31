@@ -1,13 +1,17 @@
 package com.salik.agent.core.agent.tools
 
+import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.media.AudioManager
 import android.net.Uri
 import android.provider.AlarmClock
 import android.provider.CalendarContract
+import android.provider.MediaStore
 import android.provider.Settings
+import android.view.KeyEvent
 import com.salik.agent.core.agent.AgentTool
 import com.salik.agent.core.agent.RiskTier
 import com.salik.agent.core.agent.ToolExecutionContext
@@ -283,6 +287,66 @@ class OpenDeviceSettingsTool(private val appContext: Context) : AgentTool {
             ToolResult(true, true, "Opened Android Settings ($section).", "open_settings_$section")
         }.getOrElse { err ->
             ToolResult(false, false, "Could not open settings: ${err.message}", "open_settings_$section")
+        }
+    }
+}
+
+class MediaControlTool(private val appContext: Context) : AgentTool {
+    override val name = "control_music"
+    override val description = "Control music/media playback: play (with optional search query), pause, resume, next, or previous."
+    override val baseRiskTier = RiskTier.MEDIUM_ACTION
+    override val parametersSchema: JSONObject = JSONObject()
+        .put("type", "OBJECT")
+        .put(
+            "properties",
+            JSONObject()
+                .put(
+                    "action",
+                    JSONObject()
+                        .put("type", "STRING")
+                        .put("description", "One of: play, pause, resume, next, previous")
+                )
+                .put(
+                    "query",
+                    JSONObject()
+                        .put("type", "STRING")
+                        .put("description", "Optional song, artist, or playlist query for play action")
+                )
+        )
+        .put("required", JSONArray().put("action"))
+
+    override suspend fun execute(args: JSONObject, context: ToolExecutionContext): ToolResult {
+        val action = args.optString("action", "play").trim().lowercase(Locale.ENGLISH)
+        val query = args.optString("query").trim()
+        return if (action == "play" && query.isNotEmpty()) {
+            val intent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                putExtra(SearchManager.QUERY, query)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching {
+                appContext.startActivity(intent)
+                ToolResult(true, true, "Started music search & play for '$query'.", "music_play_$query")
+            }.getOrElse { err ->
+                ToolResult(false, false, "Could not start music search: ${err.message}", "control_music")
+            }
+        } else {
+            val keyCode = when (action) {
+                "play", "resume" -> KeyEvent.KEYCODE_MEDIA_PLAY
+                "pause" -> KeyEvent.KEYCODE_MEDIA_PAUSE
+                "next", "skip" -> KeyEvent.KEYCODE_MEDIA_NEXT
+                "previous", "prev", "back" -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+                else -> return ToolResult(false, false, "Unsupported music action '$action'. Use play, pause, resume, next, or previous.", "control_music")
+            }
+            val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return ToolResult(false, false, "Audio service unavailable on this device.", "control_music")
+            return runCatching {
+                val now = android.os.SystemClock.uptimeMillis()
+                audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+                audioManager.dispatchMediaKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
+                ToolResult(true, true, "Dispatched media command: $action.", "music_$action")
+            }.getOrElse { err ->
+                ToolResult(false, false, "Could not dispatch media command '$action': ${err.message}", "control_music")
+            }
         }
     }
 }

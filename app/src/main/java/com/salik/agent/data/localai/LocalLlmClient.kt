@@ -108,6 +108,21 @@ object ThinkTagParser {
         else -> 384
     }
 
+    private val EKV_CACHE_REGEX = Regex("""ekv(\d+)""", RegexOption.IGNORE_CASE)
+
+    /**
+     * Clamps requested `maxTokens` to the KV cache limit encoded in the model filename
+     * (e.g., `ekv1280` -> max 1280) so MediaPipe GenAI never crashes on mismatched cache size.
+     */
+    fun clampToModelCache(requested: Int, fileName: String): Int {
+        val cacheLimit = EKV_CACHE_REGEX.find(fileName)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        return if (cacheLimit != null && cacheLimit > 0) {
+            requested.coerceAtMost(cacheLimit)
+        } else {
+            requested
+        }
+    }
+
     const val DEFAULT_SYSTEM_PROMPT =
         "You are Salik, a helpful concise AI assistant. Mirror the user's exact language and script (Urdu script, Roman Urdu, Hindi Devanagari, or English). Never use em dashes or divider lines."
 }
@@ -197,7 +212,10 @@ class LocalLlmClient(
             )
         }
 
-        val maxTokens = ThinkTagParser.recommendedMaxTokens(availRamMb)
+        val maxTokens = ThinkTagParser.clampToModelCache(
+            requested = ThinkTagParser.recommendedMaxTokens(availRamMb),
+            fileName = modelFile.name
+        )
         val engine = try {
             withContext(inferenceDispatcher) {
                 ensureEngineLoaded(appContext, modelFile.absolutePath, maxTokens)

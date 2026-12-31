@@ -42,6 +42,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 enum class TelegramConnectionState {
@@ -65,6 +66,17 @@ data class TelegramDeliveryLogEntry(
     val summary: String
 )
 
+data class PendingTelegramApproval(
+    val approvalId: String,
+    val title: String,
+    val content: String,
+    val token: String = "",
+    val isAutonomous: Boolean = false,
+    val telegramChatId: String = "",
+    val telegramMessageId: Long = 0L,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
 data class TelegramBridgeState(
     val running: Boolean = false,
     val connectionState: TelegramConnectionState = TelegramConnectionState.IDLE,
@@ -77,6 +89,10 @@ data class TelegramBridgeState(
     val pairedChatId: String? = null,
     val reasoningMode: TelegramReasoningMode = TelegramReasoningMode.WHEN_DONE,
     val showToolProgress: Boolean = true,
+    val pendingApproval: PendingTelegramApproval? = null,
+    val lastApprovalDecision: String? = null,
+    val activeTaskCount: Int = 0,
+    val queuedTaskCount: Int = 0,
     val deliveryLog: List<TelegramDeliveryLogEntry> = emptyList()
 ) {
     fun isPairingActive(nowMs: Long = System.currentTimeMillis()): Boolean =
@@ -109,8 +125,15 @@ class TelegramBridge(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollJob: Job? = null
-    @Volatile
-    private var activeTaskJob: Job? = null
+    private data class QueuedTelegramTask(
+        val taskId: String,
+        val label: String,
+        val block: suspend () -> Unit
+    )
+    private val taskJobs = ConcurrentHashMap<String, Job>()
+    private val taskQueueLock = Any()
+    private val taskQueue = ArrayDeque<QueuedTelegramTask>()
+    private val taskIdSeq = AtomicLong(1L)
     private val logIdSeq = AtomicLong(1L)
     private val lastProgressEditMs = AtomicLong(0L)
     @Volatile
@@ -118,6 +141,74 @@ class TelegramBridge(
 
     private val _state = MutableStateFlow(TelegramBridgeState())
     val state: StateFlow<TelegramBridgeState> = _state.asStateFlow()
+
+    /**
+     * Runs a long-running Telegram task sequentially without cancelling an active task.
+     * If another task is currently running, the new task is queued and [onQueued] receives its 1-based queue position.
+     */
+    fun enqueueSerializedTask(
+        label: String,
+        onQueued: (Int) -> Unit = {},
+        block: suspend () -> Unit
+    ): String {
+        val taskId = "tg_job_${taskIdSeq.getAndIncrement()}"
+        val queuedPosition: Int
+        var launchNow = false
+        synchronized(taskQueueLock) {
+            val hasActive = taskJobs.values.any { it.isActive }
+            if (hasActive || taskQueue.isNotEmpty()) {
+                taskQueue.addLast(QueuedTelegramTask(taskId, label, block))
+                queuedPosition = taskQueue.size
+            } else {
+                queuedPosition = 0
+                launchNow = true
+            }
+        }
+        updateQueueMetrics()
+        if (launchNow) {
+            launchTaskJob(QueuedTelegramTask(taskId, label, block))
+        } else {
+            appendLog("SYS", "Queued $label (#$queuedPosition behind active task)")
+            onQueued(queuedPosition)
+        }
+        return taskId
+    }
+
+    private fun launchTaskJob(task: QueuedTelegramTask) {
+        val job = scope.launch {
+            try {
+                task.block()
+            } finally {
+                taskJobs.remove(task.taskId)
+                val next = synchronized(taskQueueLock) {
+                    if (taskJobs.values.none { it.isActive } && taskQueue.isNotEmpty()) {
+                        taskQueue.removeFirst()
+                    } else null
+                }
+                updateQueueMetrics()
+                if (next != null) {
+                    launchTaskJob(next)
+                }
+            }
+        }
+        taskJobs[task.taskId] = job
+        updateQueueMetrics()
+    }
+
+    fun cancelAllTasksAndQueue() {
+        val jobsToCancel = synchronized(taskQueueLock) {
+            taskQueue.clear()
+            taskJobs.values.toList().also { taskJobs.clear() }
+        }
+        jobsToCancel.forEach { it.cancel() }
+        updateQueueMetrics()
+    }
+
+    private fun updateQueueMetrics() {
+        val active = taskJobs.values.count { it.isActive }
+        val queued = synchronized(taskQueueLock) { taskQueue.size }
+        _state.update { it.copy(activeTaskCount = active, queuedTaskCount = queued) }
+    }
 
     fun setReasoningMode(mode: TelegramReasoningMode) {
         _state.update { it.copy(reasoningMode = mode) }
@@ -328,12 +419,14 @@ class TelegramBridge(
     fun stop() {
         pollJob?.cancel()
         pollJob = null
+        cancelAllTasksAndQueue()
         approvalTokens.clearAll()
         _state.update {
             it.copy(
                 running = false,
                 pairingActiveUntilMs = 0L,
                 connectionState = TelegramConnectionState.IDLE,
+                pendingApproval = null,
                 lastStatus = "Stopped"
             )
         }
@@ -341,11 +434,24 @@ class TelegramBridge(
 
     fun sendApprovalPrompt(approvalId: String, title: String, content: String) {
         val ownerId = _state.value.ownerChatId
+        val safeContent = KeyMasker.redactOtpCodes(content)
+        val pending = approvalTokens.issue(approvalId, title)
+        _state.update {
+            it.copy(
+                pendingApproval = PendingTelegramApproval(
+                    approvalId = approvalId,
+                    title = title,
+                    content = safeContent,
+                    token = pending.token,
+                    isAutonomous = false,
+                    telegramChatId = ownerId
+                ),
+                lastApprovalDecision = null
+            )
+        }
         if (ownerId.isBlank()) return
         scope.launch {
             val token = keyVaultRepository.getDecryptedTelegramToken().getOrNull() ?: return@launch
-            val pending = approvalTokens.issue(approvalId, title)
-            val safeContent = KeyMasker.redactOtpCodes(content)
             val keyboard = JSONObject().put(
                 "inline_keyboard",
                 JSONArray().put(
@@ -354,14 +460,80 @@ class TelegramBridge(
                         .put(JSONObject().put("text", "Deny").put("callback_data", "deny:${pending.token}"))
                 )
             )
-            api.sendMessage(
+            val sent = api.sendMessage(
                 token = token,
                 chatId = ownerId,
                 text = "Approval required (expires in 120s):\n$title\n\n$safeContent",
                 replyMarkup = keyboard
             )
+            if (sent.messageId > 0L) {
+                _state.update { current ->
+                    val active = current.pendingApproval
+                    if (active != null && active.approvalId == approvalId) {
+                        current.copy(pendingApproval = active.copy(telegramMessageId = sent.messageId))
+                    } else current
+                }
+            }
             appendLog("OUT", "Approval requested: $title")
         }
+    }
+
+    /**
+     * Resolves the active pending Telegram approval from the in-app [TelegramScreen] buttons.
+     * Mirrors the exact behavior of tapping Telegram inline Approve / Deny buttons.
+     */
+    fun resolvePendingApprovalFromApp(approved: Boolean): Boolean {
+        val pending = _state.value.pendingApproval ?: run {
+            val label = if (approved) "Approved (no pending remote request)" else "Denied (no pending remote request)"
+            _state.update { it.copy(lastApprovalDecision = label) }
+            appendLog("IN", "In-app button tapped: $label")
+            return false
+        }
+        val label = if (approved) "Approved" else "Denied"
+        _state.update {
+            it.copy(
+                pendingApproval = null,
+                lastApprovalDecision = "$label: ${pending.title}"
+            )
+        }
+        if (pending.token.isNotBlank()) {
+            approvalTokens.consume(pending.token)
+        }
+        if (pending.isAutonomous) {
+            val runner = autonomousRunner
+            val goal = lastPendingAutonomousGoal
+            lastPendingAutonomousGoal = null
+            if (!approved || runner == null || goal.isNullOrBlank()) {
+                runner?.cancel()
+            } else {
+                scope.launch {
+                    val botToken = keyVaultRepository.getDecryptedTelegramToken().getOrNull()
+                    val finalState = runner.runGoal(goal, approvedForSend = true) { step ->
+                        if (!botToken.isNullOrBlank() && pending.telegramChatId.isNotBlank()) {
+                            api.sendMessage(botToken, pending.telegramChatId, "[Step ${step.stepNumber} · ${step.status}] ${step.title}: ${step.detail}")
+                        }
+                    }
+                    if (!botToken.isNullOrBlank() && pending.telegramChatId.isNotBlank()) {
+                        api.sendLongMessage(botToken, pending.telegramChatId, "Final status: ${finalState.finalStatus}\n${finalState.summary}")
+                    }
+                }
+            }
+        } else {
+            agentRuntime.resolveApproval(pending.approvalId, approved = approved)
+        }
+        if (pending.telegramMessageId > 0L && pending.telegramChatId.isNotBlank()) {
+            scope.launch {
+                val botToken = keyVaultRepository.getDecryptedTelegramToken().getOrNull() ?: return@launch
+                api.editMessageText(
+                    botToken,
+                    pending.telegramChatId,
+                    pending.telegramMessageId,
+                    "$label from app: ${pending.title}"
+                )
+            }
+        }
+        appendLog("IN", "$label approval in-app: ${pending.title}")
+        return true
     }
 
     fun sendPhotoToOwner(bytes: ByteArray, caption: String) {
@@ -399,6 +571,10 @@ class TelegramBridge(
                     }
                     agentRuntime.resolveApproval(resolved.approvalId, approved = approved)
                     val label = if (approved) "Approved" else "Denied"
+                    _state.update { cur ->
+                        val cleared = if (cur.pendingApproval?.approvalId == resolved.approvalId) null else cur.pendingApproval
+                        cur.copy(pendingApproval = cleared, lastApprovalDecision = "$label: ${resolved.summary}")
+                    }
                     api.answerCallbackQuery(token, cbId, label)
                     if (msgId > 0L && chatId.isNotBlank()) {
                         api.editMessageText(token, chatId, msgId, "$label: ${resolved.summary}")
@@ -410,6 +586,13 @@ class TelegramBridge(
                     val runner = autonomousRunner
                     val pendingGoal = lastPendingAutonomousGoal
                     lastPendingAutonomousGoal = null
+                    _state.update { cur ->
+                        val cleared = if (cur.pendingApproval?.isAutonomous == true) null else cur.pendingApproval
+                        cur.copy(
+                            pendingApproval = cleared,
+                            lastApprovalDecision = if (approved) "Approved autonomous send" else "Denied autonomous send"
+                        )
+                    }
                     api.answerCallbackQuery(token, cbId, if (approved) "Sending…" else "Denied")
                     if (!approved || runner == null || pendingGoal.isNullOrBlank()) {
                         runner?.cancel()
@@ -512,14 +695,14 @@ class TelegramBridge(
                 return
             }
             lower == "/stop" || lower == "stop" || lower == "ruk jao" || lower == "روکو" -> {
-                activeTaskJob?.cancel()
-                activeTaskJob = null
+                cancelAllTasksAndQueue()
                 agentRuntime.cancelAllJobs()
                 autonomousRunner?.cancel()
                 lastPendingAutonomousGoal = null
                 approvalTokens.clearAll()
+                _state.update { it.copy(pendingApproval = null, lastApprovalDecision = "Cleared via /stop") }
                 scope.launch { telegramRepository?.cancelRunningTasks(chatId) }
-                api.sendMessage(token, chatId, "Stopped. Active tasks, PDF jobs, and pending approvals cleared.")
+                api.sendMessage(token, chatId, "Stopped. Active tasks, queued PDF jobs, and pending approvals cleared.")
                 appendLog("SYS", "Owner triggered /stop")
                 return
             }
@@ -605,11 +788,22 @@ class TelegramBridge(
         val progressMsgId = api.sendMessage(
             token,
             chatId,
-            "Step 1/3: Starting research for your PDF...\nSend /stop anytime to cancel."
+            "Step 1/3: Preparing your PDF task...\nSend /stop anytime to cancel."
         ).messageId
 
-        activeTaskJob?.cancel()
-        activeTaskJob = scope.launch {
+        enqueueSerializedTask(
+            label = "PDF: ${ResearchPdfPipeline.extractTopic(safeText)}",
+            onQueued = { position ->
+                if (progressMsgId > 0L) {
+                    api.editMessageText(
+                        token,
+                        chatId,
+                        progressMsgId,
+                        "Queued behind active task (position #$position). It will start automatically once the current PDF finishes.\nSend /stop to cancel all."
+                    )
+                }
+            }
+        ) {
             val tgRepo = telegramRepository
             tgRepo?.appendMessage(chatId, "user", safeText)
             var taskRecord = tgRepo?.startTask(
@@ -719,12 +913,25 @@ class TelegramBridge(
                                 .put(JSONObject().put("text", "Deny").put("callback_data", "auto_deny:${pending.id}"))
                         )
                     )
-                    api.sendMessage(
+                    val sent = api.sendMessage(
                         token,
                         chatId,
                         "${pending.title}\nTo: ${pending.recipient}\nMessage: \"${pending.message}\"",
                         replyMarkup = keyboard
                     )
+                    _state.update {
+                        it.copy(
+                            pendingApproval = PendingTelegramApproval(
+                                approvalId = pending.id,
+                                title = pending.title,
+                                content = "To: ${pending.recipient}\nMessage: \"${pending.message}\"",
+                                isAutonomous = true,
+                                telegramChatId = chatId,
+                                telegramMessageId = sent.messageId
+                            ),
+                            lastApprovalDecision = null
+                        )
+                    }
                 } else {
                     api.sendLongMessage(
                         token,

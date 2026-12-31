@@ -6,6 +6,9 @@ import com.salik.agent.core.crypto.CipherEngine
 import com.salik.agent.core.crypto.KeyMasker
 import com.salik.agent.core.util.safeStartActivity
 import com.salik.agent.service.alwayson.AgentHealthSnapshot
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -25,6 +28,8 @@ object EncryptedLogExporter {
 
     private val ringBuffer = ArrayDeque<TelemetryLogEntry>()
     private const val MAX_ENTRIES = 120
+    private val _entriesFlow = MutableStateFlow<List<TelemetryLogEntry>>(emptyList())
+    val entriesFlow: StateFlow<List<TelemetryLogEntry>> = _entriesFlow.asStateFlow()
 
     @Synchronized
     fun record(component: String, message: String, level: String = "INFO") {
@@ -38,6 +43,7 @@ object EncryptedLogExporter {
                 message = safeMsg
             )
         )
+        _entriesFlow.value = ringBuffer.toList()
     }
 
     @Synchronized

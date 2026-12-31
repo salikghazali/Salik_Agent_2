@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import com.salik.agent.data.model.AppLanguage
 import com.salik.agent.data.model.GeminiLiveVoice
 import com.salik.agent.data.model.GeminiTtsModel
@@ -80,7 +81,8 @@ class VoicePreviewPlayer(
         language: AppLanguage = AppLanguage.ENGLISH,
         apiKey: String? = null,
         ttsModel: String = GeminiTtsModel.FAST.modelId,
-        utteranceId: String = "salik_speak_${System.currentTimeMillis()}"
+        utteranceId: String = "salik_speak_${System.currentTimeMillis()}",
+        onComplete: (() -> Unit)? = null
     ) {
         val cleanKey = apiKey?.trim().orEmpty()
         _activeVoiceName.value = voice.voiceName
@@ -93,52 +95,77 @@ class VoicePreviewPlayer(
                 modelId = ttsModel,
                 apiKey = cleanKey,
                 utteranceId = utteranceId,
-                onComplete = { _activeVoiceName.value = null },
+                onComplete = {
+                    _activeVoiceName.value = null
+                    mainHandler.post { onComplete?.invoke() }
+                },
                 onErrorFallback = {
                     // Fallback strictly on network/API failure
                     _engineLabel.value = "Offline Fallback"
-                    speakOfflineFallback(text, voice, language, utteranceId)
+                    speakOfflineFallback(text, voice, language, utteranceId, onComplete)
                 }
             )
             return
         }
         _engineLabel.value = "Offline Fallback"
-        speakOfflineFallback(text, voice, language, utteranceId)
+        speakOfflineFallback(text, voice, language, utteranceId, onComplete)
     }
 
     private fun speakOfflineFallback(
         text: String,
         voice: GeminiLiveVoice,
         language: AppLanguage,
-        utteranceId: String
+        utteranceId: String,
+        onComplete: (() -> Unit)? = null
     ) {
         ensureOfflineTtsInit { engine ->
             applyVoiceProfile(engine, voice, language)
             runCatching {
+                if (onComplete != null) {
+                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(id: String?) = Unit
+                        override fun onDone(id: String?) {
+                            mainHandler.post {
+                                _activeVoiceName.value = null
+                                onComplete()
+                            }
+                        }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(id: String?) {
+                            mainHandler.post {
+                                _activeVoiceName.value = null
+                                onComplete()
+                            }
+                        }
+                    })
+                }
                 engine.speak(
                     GeminiTtsEngine.stripMarkdownForSpeech(text),
                     TextToSpeech.QUEUE_FLUSH,
                     null,
                     utteranceId
                 )
+            }.onFailure {
+                _activeVoiceName.value = null
+                mainHandler.post { onComplete?.invoke() }
             }
         }
     }
 
     fun applyVoiceProfile(engine: TextToSpeech, voice: GeminiLiveVoice, language: AppLanguage) {
         runCatching {
-            val locale = when (language) {
-                AppLanguage.URDU -> Locale("ur", "PK")
-                AppLanguage.HINDI -> Locale("hi", "IN")
-                AppLanguage.ENGLISH -> Locale.US
-            }
-            val langRes = engine.setLanguage(locale)
-            if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
-                engine.setLanguage(Locale.US)
+            val candidates = offlineLocaleCandidates(language)
+            var matchedLocale = Locale.forLanguageTag("en-IN")
+            for (candidate in candidates) {
+                val langRes = engine.setLanguage(candidate)
+                if (langRes != TextToSpeech.LANG_MISSING_DATA && langRes != TextToSpeech.LANG_NOT_SUPPORTED) {
+                    matchedLocale = candidate
+                    break
+                }
             }
             val matching = engine.voices?.firstOrNull { v ->
                 val name = v.name.lowercase(Locale.ROOT)
-                v.locale.language == locale.language && if (voice.isMale) {
+                v.locale.language == matchedLocale.language && if (voice.isMale) {
                     name.contains("male") || name.contains("-m-") || name.contains("iom") || name.contains("iol")
                 } else {
                     name.contains("female") || name.contains("-f-") || name.contains("iob") || name.contains("iog")
@@ -184,6 +211,24 @@ class VoicePreviewPlayer(
     }
 
     companion object {
+        fun offlineLocaleCandidates(language: AppLanguage): List<Locale> = when (language) {
+            AppLanguage.URDU -> listOf(
+                Locale.forLanguageTag("ur-IN"),
+                Locale.forLanguageTag("ur-PK"),
+                Locale.forLanguageTag("hi-IN"),
+                Locale.forLanguageTag("en-IN")
+            )
+            AppLanguage.HINDI -> listOf(
+                Locale.forLanguageTag("hi-IN"),
+                Locale.forLanguageTag("en-IN")
+            )
+            AppLanguage.ENGLISH -> listOf(
+                Locale.forLanguageTag("en-IN"),
+                Locale.US,
+                Locale.UK
+            )
+        }
+
         fun previewSampleText(voice: GeminiLiveVoice, language: AppLanguage): String = when (language) {
             AppLanguage.URDU -> "السلام علیکم، میں سالک ہوں۔ یہ میری ${voice.voiceName} آواز کا نمونہ ہے۔"
             AppLanguage.HINDI -> "नमस्ते, मैं सालिक हूँ। यह मेरी ${voice.voiceName} आवाज़ का नमूना है।"

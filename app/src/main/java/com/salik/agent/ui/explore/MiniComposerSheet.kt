@@ -1,6 +1,5 @@
 package com.salik.agent.ui.explore
 
-import android.speech.tts.TextToSpeech
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -84,9 +83,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.salik.agent.SalikApp
 import com.salik.agent.data.localai.LocalModelCatalog
 import com.salik.agent.data.model.AppLanguage
+import com.salik.agent.data.model.GeminiLiveVoice
 import com.salik.agent.data.model.UserPreferences
 import com.salik.agent.data.remote.ChatTurn
 import com.salik.agent.data.remote.LlmStreamEvent
+import com.salik.agent.service.live.VoicePreviewPlayer
 import com.salik.agent.ui.chat.MarkdownText
 import com.salik.agent.ui.components.SalikMiniAvatar
 import com.salik.agent.ui.theme.AuroraBase
@@ -152,46 +153,37 @@ fun MiniComposerSheet(
     var showPlusMenu by remember { mutableStateOf(false) }
     var showVoiceOverlay by remember { mutableStateOf(false) }
     var voiceOutputEnabled by remember { mutableStateOf(false) }
-    var ttsReady by remember { mutableStateOf(false) }
     var lastFailedPrompt by remember { mutableStateOf<String?>(null) }
 
-    // Android TextToSpeech for real Voice Output toggle (guarded against missing TTS engines)
-    val ttsHolder = remember(context) {
-        runCatching {
-            TextToSpeech(context.applicationContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    ttsReady = true
-                }
-            }
-        }.getOrNull()
+    // Route speech output through Gemini 3.8 TTS (offline Android TTS only as fallback)
+    val voicePlayer = remember(context, appGraph) {
+        VoicePreviewPlayer(context.applicationContext, appGraph.geminiTtsEngine)
     }
 
     fun speakText(text: String) {
-        val engine = ttsHolder ?: return
-        if (!ttsReady || text.isBlank()) return
-        val locale = when (language) {
-            AppLanguage.URDU -> Locale("ur", "PK")
-            AppLanguage.HINDI -> Locale("hi", "IN")
-            AppLanguage.ENGLISH -> Locale.US
-        }
-        runCatching {
-            engine.language = locale
+        if (text.isBlank()) return
+        scope.launch {
+            val apiKey = appGraph.getActiveGeminiApiKey()
             val clean = text.replace(Regex("[*`#>]+"), " ").take(1200)
-            engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "salik_mini_${System.currentTimeMillis()}")
+            voicePlayer.speakText(
+                text = clean,
+                voice = GeminiLiveVoice.fromName(prefs.liveVoiceName),
+                language = language,
+                apiKey = apiKey,
+                ttsModel = prefs.ttsModel,
+                utteranceId = "salik_mini_${System.currentTimeMillis()}"
+            )
         }
     }
 
     fun stopSpeaking() {
-        runCatching { ttsHolder?.stop() }
+        voicePlayer.stop()
     }
 
-    DisposableEffect(ttsHolder) {
+    DisposableEffect(voicePlayer) {
         onDispose {
             activeJob?.cancel()
-            runCatching {
-                ttsHolder?.stop()
-                ttsHolder?.shutdown()
-            }
+            voicePlayer.release()
         }
     }
 

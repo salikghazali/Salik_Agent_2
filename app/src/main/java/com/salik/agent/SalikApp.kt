@@ -138,6 +138,7 @@ class AppGraph(val app: Application) {
                 com.salik.agent.core.agent.tools.ComposeSmsTool(app),
                 com.salik.agent.core.agent.tools.ShareTextTool(app),
                 com.salik.agent.core.agent.tools.OpenDeviceSettingsTool(app),
+                com.salik.agent.core.agent.tools.MediaControlTool(app),
                 ReadScreenTool(),
                 GetScreenUiTreeTool(),
                 TakeScreenshotTool(),

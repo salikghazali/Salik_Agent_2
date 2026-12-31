@@ -10,8 +10,6 @@ import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -79,8 +77,12 @@ import com.salik.agent.core.agent.ToolExecutionContext
 import com.salik.agent.core.logging.EncryptedLogExporter
 import com.salik.agent.core.util.salikAppGraphOrNull
 import com.salik.agent.data.model.AppLanguage
+import com.salik.agent.data.model.GeminiLiveVoice
+import com.salik.agent.data.model.UserPreferences
 import com.salik.agent.data.remote.ChatTurn
 import com.salik.agent.data.remote.LlmStreamEvent
+import com.salik.agent.service.live.GeminiTtsEngine
+import com.salik.agent.service.live.VoicePreviewPlayer
 import com.salik.agent.ui.components.AuroraRobotOrb
 import com.salik.agent.ui.components.AuroraVoiceWaveform
 import com.salik.agent.ui.components.RobotMood
@@ -89,6 +91,7 @@ import com.salik.agent.ui.theme.AuroraLavender
 import com.salik.agent.ui.theme.LocalGlassTokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.util.Locale
@@ -150,43 +153,18 @@ fun VoiceListeningOverlay(
     var statusError by remember { mutableStateOf<String?>(null) }
     var audioLevel by remember { mutableFloatStateOf(0f) }
     var isMuted by remember { mutableStateOf(false) }
-    var ttsReady by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf<List<ChatTurn>>(emptyList()) }
     var recognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
     var startListeningRef by remember { mutableStateOf<((AppLanguage) -> Unit)>({}) }
 
-    // Safe nullable TTS init (never crashes on devices without TTS engine)
-    val tts = remember(context) {
-        runCatching {
-            TextToSpeech(context.applicationContext) { status ->
-                mainHandler.post {
-                    ttsReady = (status == TextToSpeech.SUCCESS)
-                }
-            }
-        }.getOrNull()
-    }
-
-    fun applyTtsLocale(lang: AppLanguage) {
-        val engine = tts ?: return
-        val candidates = when (lang) {
-            AppLanguage.URDU -> listOf(Locale("ur", "PK"), Locale("ur", "IN"), Locale("hi", "IN"))
-            AppLanguage.HINDI -> listOf(Locale("hi", "IN"), Locale.US)
-            AppLanguage.ENGLISH -> listOf(Locale.US, Locale.UK)
-        }
-        runCatching {
-            for (loc in candidates) {
-                val res = engine.setLanguage(loc)
-                if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
-                    break
-                }
-            }
-        }
+    // Gemini-first TTS player (Android TextToSpeech strictly as offline fallback)
+    val voicePlayer = remember(context, appGraph) {
+        VoicePreviewPlayer(context.applicationContext, appGraph?.geminiTtsEngine ?: GeminiTtsEngine())
     }
 
     fun speakAndResume(text: String, lang: AppLanguage) {
-        val engine = tts
         val clean = text.replace(Regex("[*#_`]+"), "").trim()
-        if (engine == null || !ttsReady || clean.isBlank() || isMuted) {
+        if (clean.isBlank() || isMuted) {
             if (!isMuted && hasPermission) {
                 scope.launch {
                     delay(900L)
@@ -196,45 +174,32 @@ fun VoiceListeningOverlay(
             return
         }
         phase = VoicePhase.SPEAKING
-        applyTtsLocale(lang)
-        runCatching {
-            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {
-                    mainHandler.post { phase = VoicePhase.SPEAKING }
-                }
-
-                override fun onDone(utteranceId: String?) {
-                    mainHandler.post {
-                        if (!isMuted) {
-                            scope.launch {
-                                delay(250L)
-                                startListeningRef(selectedLang)
-                            }
-                        } else {
-                            phase = VoicePhase.MUTED
+        scope.launch {
+            val prefs = runCatching { appGraph?.settingsRepository?.preferencesFlow?.first() }.getOrNull() ?: UserPreferences()
+            val apiKey = runCatching { appGraph?.getActiveGeminiApiKey() }.getOrNull()
+            voicePlayer.speakText(
+                text = clean,
+                voice = GeminiLiveVoice.fromName(prefs.liveVoiceName),
+                language = lang,
+                apiKey = apiKey,
+                ttsModel = prefs.ttsModel,
+                utteranceId = "salik_voice_${System.currentTimeMillis()}",
+                onComplete = {
+                    if (!isMuted) {
+                        scope.launch {
+                            delay(250L)
+                            startListeningRef(selectedLang)
                         }
+                    } else {
+                        phase = VoicePhase.MUTED
                     }
                 }
-
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) {
-                    mainHandler.post {
-                        if (!isMuted && hasPermission) {
-                            scope.launch { startListeningRef(selectedLang) }
-                        } else {
-                            phase = VoicePhase.MUTED
-                        }
-                    }
-                }
-            })
-            engine.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "salik_voice_${System.currentTimeMillis()}")
-        }.onFailure {
-            phase = VoicePhase.MUTED
+            )
         }
     }
 
     fun stopSpeaking() {
-        runCatching { tts?.stop() }
+        voicePlayer.stop()
     }
 
     fun executeLiveTurn(spokenText: String) {
@@ -469,12 +434,9 @@ fun VoiceListeningOverlay(
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(voicePlayer) {
         onDispose {
-            runCatching {
-                tts?.stop()
-                tts?.shutdown()
-            }
+            voicePlayer.release()
             runCatching {
                 recognizer?.stopListening()
                 recognizer?.cancel()

@@ -376,7 +376,8 @@ fun TelegramScreen(
                 }
             }
 
-            // Inline Approval Preview Card
+            // Inline Approval Card (live when pending, preview otherwise)
+            val activeApproval = tgState.pendingApproval
             Surface(
                 shape = RoundedCornerShape(22.dp),
                 color = glass.cardFill,
@@ -389,7 +390,7 @@ fun TelegramScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "INLINE APPROVAL PREVIEW",
+                        text = if (activeApproval != null) "PENDING REMOTE APPROVAL" else "INLINE APPROVAL CONTROL",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = FreeGreen
                     )
@@ -400,32 +401,47 @@ fun TelegramScreen(
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "Allow phone_dial on Android?",
+                                text = activeApproval?.title ?: "No pending remote approval",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Single-use 120s token · OTP & UPI always blocked",
+                                text = activeApproval?.content
+                                    ?: "Single-use 120s token · OTP & UPI always blocked",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    }
+                    tgState.lastApprovalDecision?.takeIf { it.isNotBlank() }?.let { decision ->
+                        Text(
+                            text = decision,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("telegram_approval_status")
+                        )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(
-                            onClick = {},
+                            onClick = {
+                                val resolved = appGraph.telegramBridge.resolvePendingApprovalFromApp(approved = true)
+                                feedback = if (resolved) "Approval granted and synced." else "No pending remote approval to approve."
+                            },
                             shape = RoundedCornerShape(999.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = FreeGreen, contentColor = Color.White),
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("telegram_approve_button")
                         ) { Text("Approve") }
                         Button(
-                            onClick = {},
+                            onClick = {
+                                val resolved = appGraph.telegramBridge.resolvePendingApprovalFromApp(approved = false)
+                                feedback = if (resolved) "Approval denied and cancelled." else "No pending remote approval to deny."
+                            },
                             shape = RoundedCornerShape(999.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444), contentColor = Color.White),
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("telegram_deny_button")
                         ) { Text("Deny") }
                     }
                 }

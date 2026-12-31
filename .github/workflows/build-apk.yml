@@ -39,15 +39,23 @@ jobs:
         run: chmod +x gradlew
 
       - name: Assemble Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: ./gradlew :app:assembleDebug --no-daemon -Djava.awt.headless=true
+
+      - name: Run unit tests
+        run: ./gradlew :app:testDebugUnitTest --no-daemon -Djava.awt.headless=true
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Salik-Agent-Unit-Test-Reports
+          path: app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
 
       - name: Upload Debug APK artifact
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: Salik-Agent-Debug-APK
           path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: warn
-
-      - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+          if-no-files-found: error

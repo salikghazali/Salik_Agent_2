@@ -72,6 +72,12 @@ class GeminiLiveClient(
     @Volatile
     private var currentIdleTimeout: LiveIdleTimeout = LiveIdleTimeout.FIVE_MIN
 
+    @Volatile
+    private var modelOverride: String? = null
+
+    @Volatile
+    private var lastRequestedModel: String = UserPreferences.DEFAULT_LIVE_MODEL
+
     private var reconnectAttempt = 0
 
     private val _uiState = MutableStateFlow(LiveUiState())
@@ -81,6 +87,7 @@ class GeminiLiveClient(
         if (shouldStayConnected) return
         shouldStayConnected = true
         setupCompleted = false
+        modelOverride = null
         reconnectAttempt = 0
         lastActivityMs = System.currentTimeMillis()
         _uiState.update {
@@ -276,7 +283,8 @@ class GeminiLiveClient(
         }
 
         val normalizedModel = UserPreferences.normalizeLiveModel(prefs.liveModel)
-        val modelToUse = selectLiveModelForAttempt(normalizedModel, reconnectAttempt)
+        val modelToUse = modelOverride ?: selectLiveModelForAttempt(normalizedModel, reconnectAttempt)
+        lastRequestedModel = modelToUse
         val savedHandle = liveSessionStore.getHandle()
         val effectiveLivePrompt = "${prefs.buildPersonaInstruction()}\n\n$LIVE_SYSTEM_PROMPT"
         val chosenVoice = prefs.liveVoiceName
@@ -354,6 +362,17 @@ class GeminiLiveClient(
     private fun handleSocketTermination(code: Int?, reason: String) {
         if (!shouldStayConnected) return
         val isFatal = isFatalCloseCode(code)
+        if (shouldRetryWithAlternateModel(isFatal, setupCompleted, code, modelOverride != null)) {
+            val alternate = chooseAlternateLiveModel(lastRequestedModel)
+            modelOverride = alternate
+            scope.launch { liveSessionStore.clearHandle() }
+            scheduleReconnect(
+                immediate = true,
+                lastCode = code,
+                lastReason = "Retrying Live session with alternate model ($alternate)…"
+            )
+            return
+        }
         if (isFatal) {
             stopSession(
                 errorMessage = "Live session rejected (code=${code ?: "unknown"}): $reason",
@@ -528,6 +547,21 @@ class GeminiLiveClient(
         val FATAL_CLOSE_CODES = setOf(1003, 1007, 1008, 401, 403, 404)
 
         fun isFatalCloseCode(code: Int?): Boolean = code != null && code in FATAL_CLOSE_CODES
+
+        fun shouldRetryWithAlternateModel(
+            isFatal: Boolean,
+            setupCompleted: Boolean,
+            code: Int?,
+            alreadyOverridden: Boolean
+        ): Boolean = isFatal && !setupCompleted && code != 401 && !alreadyOverridden
+
+        fun chooseAlternateLiveModel(currentModel: String): String {
+            return if (currentModel == UserPreferences.DEFAULT_LIVE_MODEL) {
+                UserPreferences.FALLBACK_LIVE_MODEL
+            } else {
+                UserPreferences.DEFAULT_LIVE_MODEL
+            }
+        }
 
         fun selectLiveModelForAttempt(preferredNormalized: String, attempt: Int): String {
             return if (attempt == 1 && preferredNormalized == UserPreferences.DEFAULT_LIVE_MODEL) {
