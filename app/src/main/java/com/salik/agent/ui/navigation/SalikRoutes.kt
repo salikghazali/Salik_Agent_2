@@ -112,6 +112,18 @@ enum class SalikDestination(
         selectedIcon = Icons.Filled.GraphicEq,
         unselectedIcon = Icons.Outlined.GraphicEq,
         testTag = "nav_voice_visualizer"
+    ),
+    SERVICES(
+        route = "salik_services",
+        selectedIcon = Icons.Filled.Settings,
+        unselectedIcon = Icons.Outlined.Settings,
+        testTag = "nav_services"
+    ),
+    FINANCE(
+        route = "salik_finance",
+        selectedIcon = Icons.Filled.GridView,
+        unselectedIcon = Icons.Outlined.GridView,
+        testTag = "nav_finance"
     );
 
     fun label(strings: SalikStrings): String = when (this) {
@@ -128,6 +140,8 @@ enum class SalikDestination(
         TELEGRAM -> "Telegram"
         KEY_VAULT -> "API Key Vault"
         VOICE_VISUALIZER -> "Voice Visualizer"
+        SERVICES -> "AI Services"
+        FINANCE -> "Finance"
     }
 
     companion object {

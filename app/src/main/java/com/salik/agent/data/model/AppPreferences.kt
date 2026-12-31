@@ -36,6 +36,24 @@ enum class AppPalette(val storageKey: String) {
     }
 }
 
+enum class AgentIntelligenceMode(val storageKey: String, val labelEn: String, val labelUr: String, val labelHi: String) {
+    AUTO("auto", "Auto", "خودکار", "ऑटो"),
+    FAST("fast", "Fast", "تیز", "फ़ास्ट"),
+    THINKING("thinking", "Thinking", "گہری سوچ", "थिंकिंग"),
+    DEEP_RESEARCH("deep_research", "Research", "گہری تحقیق", "रिसर्च");
+
+    fun label(lang: AppLanguage): String = when (lang) {
+        AppLanguage.URDU -> labelUr
+        AppLanguage.HINDI -> labelHi
+        AppLanguage.ENGLISH -> labelEn
+    }
+
+    companion object {
+        fun fromKey(key: String?): AgentIntelligenceMode =
+            entries.firstOrNull { it.storageKey == key } ?: AUTO
+    }
+}
+
 enum class LiveIdleTimeout(val minutes: Int?) {
     OFF(null),
     TWO_MIN(2),
@@ -113,7 +131,8 @@ data class UserPreferences(
     val openAiBaseUrl: String = "",
     val openAiModel: String = "",
     val assistantName: String = DEFAULT_ASSISTANT_NAME,
-    val persona: AssistantPersona = AssistantPersona.CALM_MENTOR
+    val persona: AssistantPersona = AssistantPersona.CALM_MENTOR,
+    val intelligenceMode: AgentIntelligenceMode = AgentIntelligenceMode.AUTO
 ) {
     fun buildPersonaInstruction(): String {
         val safeName = assistantName.trim().ifEmpty { DEFAULT_ASSISTANT_NAME }
@@ -121,7 +140,7 @@ data class UserPreferences(
     }
 
     companion object {
-        const val DEFAULT_TEXT_MODEL = "gemini-2.5-flash"
+        const val DEFAULT_TEXT_MODEL = "gemini-3.5-flash-lite"
         const val DEFAULT_PRO_MODEL = "gemini-2.5-pro"
         const val DEFAULT_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
         const val DEFAULT_ASSISTANT_NAME = "Salik"
@@ -129,10 +148,12 @@ data class UserPreferences(
         fun normalizeTextModel(raw: String?): String {
             val cleaned = raw?.trim().orEmpty()
             val isInvalid = cleaned.isEmpty() ||
+                cleaned.equals("gemini-2.5-flash", ignoreCase = true) ||
+                cleaned.equals("models/gemini-2.5-flash", ignoreCase = true) ||
                 cleaned.contains("3.6", ignoreCase = true) ||
                 cleaned.contains("3.8", ignoreCase = true) ||
                 cleaned.equals("gemini-live-1", ignoreCase = true)
-            return if (isInvalid) DEFAULT_TEXT_MODEL else cleaned
+            return if (isInvalid) DEFAULT_TEXT_MODEL else cleaned.removePrefix("models/")
         }
 
         fun normalizeLiveModel(raw: String?): String {
@@ -141,7 +162,7 @@ data class UserPreferences(
                 cleaned.contains("3.6", ignoreCase = true) ||
                 cleaned.contains("3.8", ignoreCase = true) ||
                 cleaned.equals("gemini-live-1", ignoreCase = true)
-            return if (isInvalid) DEFAULT_LIVE_MODEL else cleaned
+            return if (isInvalid) DEFAULT_LIVE_MODEL else cleaned.removePrefix("models/")
         }
     }
 }

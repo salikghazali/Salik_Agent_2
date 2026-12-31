@@ -103,6 +103,8 @@ fun HomeDashboardScreen(
     onOpenTools: () -> Unit = onOpenRoom,
     onOpenKeyVault: () -> Unit = onOpenSettings,
     onOpenVoiceVisualizer: () -> Unit = {},
+    onOpenFinance: () -> Unit = {},
+    onOpenServices: () -> Unit = onOpenSettings,
     onRunVoicePrompt: (String) -> Unit = { onOpenChat() }
 ) {
     val context = LocalContext.current
@@ -544,6 +546,61 @@ fun HomeDashboardScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1
                         )
+                    }
+                }
+            }
+
+            // Private Finance & AI Services row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    onClick = onOpenFinance,
+                    shape = RoundedCornerShape(20.dp),
+                    color = glass.cardFill,
+                    shadowElevation = if (glass.isDark) 0.dp else 3.dp,
+                    modifier = Modifier.weight(1f).heightIn(min = 66.dp).testTag("home_open_finance")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        PastelIconBadge(
+                            icon = Icons.Outlined.Shield,
+                            backgroundColor = if (glass.isDark) Color(0xFF173428) else PastelMintBg,
+                            iconTint = PastelMintInk,
+                            size = 34.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Finance", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                            Text("Local SMS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
+                    }
+                }
+                Surface(
+                    onClick = onOpenServices,
+                    shape = RoundedCornerShape(20.dp),
+                    color = glass.cardFill,
+                    shadowElevation = if (glass.isDark) 0.dp else 3.dp,
+                    modifier = Modifier.weight(1f).heightIn(min = 66.dp).testTag("home_open_services")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        PastelIconBadge(
+                            icon = Icons.Outlined.AutoAwesome,
+                            backgroundColor = if (glass.isDark) Color(0xFF28234A) else PastelLavenderBg,
+                            iconTint = PastelLavenderInk,
+                            size = 34.dp
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("AI Services", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                            Text("18 Providers", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        }
                     }
                 }
             }

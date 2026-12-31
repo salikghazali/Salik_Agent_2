@@ -70,7 +70,7 @@ import com.salik.agent.ui.theme.PastelPinkInk
 import com.salik.agent.ui.theme.PastelSkyBg
 import com.salik.agent.ui.theme.PastelSkyInk
 
-enum class PluginTarget { LIVE, AGENTS, TASKS, SETTINGS, TOOLS, CHAT }
+enum class PluginTarget { LIVE, AGENTS, TASKS, SETTINGS, TOOLS, CHAT, FINANCE, SERVICES }
 
 data class PluginCatalogItem(
     val id: String,
@@ -95,6 +95,8 @@ private val PluginItems = listOf(
     PluginCatalogItem("live_voice", "Connectors", "Gemini Live", "Full-duplex voice chat.", Icons.Outlined.GraphicEq, PastelPinkBg, PastelPinkInk, PluginTarget.LIVE),
     PluginCatalogItem("enc_backup", "Safety", "Local Backup", "AES-256-GCM export.", Icons.Outlined.Lock, PastelAmberBg, PastelAmberInk, PluginTarget.SETTINGS),
     PluginCatalogItem("doc_export", "Productivity", "Doc Export", "PDF, DOCX, XLSX, PPTX.", Icons.Outlined.MailOutline, PastelSkyBg, PastelSkyInk, PluginTarget.SETTINGS),
+    PluginCatalogItem("private_finance", "Safety", "Private Finance", "Local SMS income/expense.", Icons.Outlined.Lock, PastelMintBg, PastelMintInk, PluginTarget.FINANCE),
+    PluginCatalogItem("ai_services", "Connectors", "AI Services", "18 providers & failover.", Icons.Outlined.AutoAwesome, PastelLavenderBg, PastelLavenderInk, PluginTarget.SERVICES),
     PluginCatalogItem("alerts", "News", "Daily Briefing", "Scheduled web updates.", Icons.Outlined.Notifications, PastelMintBg, PastelMintInk, PluginTarget.SETTINGS)
 )
 

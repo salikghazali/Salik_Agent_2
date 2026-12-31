@@ -18,7 +18,11 @@ class LlmFailoverRouter(
     private val cooldownTracker: KeyCooldownTracker,
     private val geminiApiClient: GeminiApiClient = GeminiApiClient(),
     private val openAiCompatClient: OpenAiCompatClient = OpenAiCompatClient(),
-    private val localLlmClient: com.salik.agent.data.localai.LocalLlmClient? = null
+    private val localLlmClient: com.salik.agent.data.localai.LocalLlmClient? = null,
+    private val servicesStore: com.salik.agent.data.local.ServicesStore? = null,
+    private val serviceProviderClient: ServiceProviderClient = ServiceProviderClient(
+        geminiApiClient = geminiApiClient
+    )
 ) {
     suspend fun fetchAvailableModels(): Result<List<RemoteModelInfo>> {
         val vault = keyVaultRepository.vaultFlow.first()
@@ -87,7 +91,18 @@ class LlmFailoverRouter(
             return@flow
         }
 
+        val effectiveSystemInstruction = com.salik.agent.core.agent.DeviceContextProvider.buildSystemInstruction(
+            context = null,
+            language = prefs.language,
+            extraInstruction = listOf(prefs.buildPersonaInstruction(), systemInstruction)
+                .filter { it.isNotBlank() }
+                .joinToString("\n\n")
+        )
+
         if (orderedGemini.isEmpty() && !hasOpenAi) {
+            if (tryConfiguredServicesFallback(effectiveSystemInstruction, history, emit = { emit(it) })) {
+                return@flow
+            }
             if (localLlmClient != null) {
                 localLlmClient.streamOfflineReply(history, prefs.textModel).collect { emit(it) }
                 return@flow
@@ -96,14 +111,6 @@ class LlmFailoverRouter(
         }
 
         var lastError: Throwable? = null
-
-        val effectiveSystemInstruction = com.salik.agent.core.agent.DeviceContextProvider.buildSystemInstruction(
-            context = null,
-            language = prefs.language,
-            extraInstruction = listOf(prefs.buildPersonaInstruction(), systemInstruction)
-                .filter { it.isNotBlank() }
-                .joinToString("\n\n")
-        )
 
         for ((index, entry) in orderedGemini.withIndex()) {
             val apiKey = keyVaultRepository.getDecryptedGeminiKey(entry.id).getOrElse {
@@ -133,17 +140,15 @@ class LlmFailoverRouter(
                         rawReason = err.message
                     )
                     val nextLabel = orderedGemini.getOrNull(index + 1)?.label
-                        ?: if (hasOpenAi) OpenAiCompatClient.PROVIDER_LABEL else null
-                    if (nextLabel != null) {
-                        emit(
-                            LlmStreamEvent.FailoverNotice(
-                                fromKeyLabel = entry.label,
-                                statusCode = err.statusCode,
-                                toTargetLabel = nextLabel
-                            )
+                        ?: if (hasOpenAi) OpenAiCompatClient.PROVIDER_LABEL else "Fallback Service"
+                    emit(
+                        LlmStreamEvent.FailoverNotice(
+                            fromKeyLabel = entry.label,
+                            statusCode = err.statusCode,
+                            toTargetLabel = nextLabel
                         )
-                        continue
-                    }
+                    )
+                    continue
                 }
                 throw LlmHttpException(
                     statusCode = err.statusCode,
@@ -167,7 +172,63 @@ class LlmFailoverRouter(
             }
         }
 
+        if (tryConfiguredServicesFallback(effectiveSystemInstruction, history, emit = { emit(it) })) {
+            return@flow
+        }
+
         throw lastError ?: IllegalStateException("All configured API keys failed")
+    }
+
+    private suspend fun tryConfiguredServicesFallback(
+        systemInstruction: String,
+        history: List<ChatTurn>,
+        emit: suspend (LlmStreamEvent) -> Unit
+    ): Boolean {
+        val store = servicesStore ?: return false
+        val state = store.stateFlow.first()
+        if (!state.useAsFallback) return false
+        val candidates = state.services.filter { it.enabled && it.isVerified }
+        for (entry in candidates) {
+            val spec = ServicesCatalog.findById(entry.providerId) ?: continue
+            val apiKey = if (spec.requiresApiKey) {
+                store.getDecryptedApiKey(entry.providerId).orEmpty()
+            } else ""
+            if (spec.requiresApiKey && apiKey.isBlank()) continue
+            val model = entry.effectiveModelId()
+            val baseUrl = entry.effectiveBaseUrl()
+            var emittedAny = false
+            val succeeded = runCatching {
+                when (spec.protocol) {
+                    ServiceProtocol.LOCAL_OFFLINE -> {
+                        localLlmClient?.streamOfflineReply(history, model)?.collect { evt ->
+                            if (evt is LlmStreamEvent.Delta) emittedAny = true
+                            emit(evt)
+                        }
+                    }
+                    ServiceProtocol.GEMINI_NATIVE -> {
+                        geminiApiClient.streamChat(apiKey, model, systemInstruction, history).collect { evt ->
+                            if (evt is LlmStreamEvent.Delta) emittedAny = true
+                            emit(evt)
+                        }
+                    }
+                    ServiceProtocol.ANTHROPIC_MESSAGES -> {
+                        serviceProviderClient.streamAnthropicChat(baseUrl, apiKey, model, systemInstruction, history).collect { evt ->
+                            if (evt is LlmStreamEvent.Delta) emittedAny = true
+                            emit(evt)
+                        }
+                    }
+                    ServiceProtocol.OPENAI_COMPATIBLE -> {
+                        openAiCompatClient.streamChat(baseUrl, apiKey, model, systemInstruction, history).collect { evt ->
+                            if (evt is LlmStreamEvent.Delta) emittedAny = true
+                            emit(evt)
+                        }
+                    }
+                }
+                emittedAny
+            }.getOrDefault(false)
+            if (succeeded) return true
+        }
+        return false
     }
 
     private fun orderByCooldown(

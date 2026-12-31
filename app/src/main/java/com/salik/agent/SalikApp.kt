@@ -50,7 +50,7 @@ import kotlinx.coroutines.launch
  * Keeps screen ViewModels decoupled from Context and avoids a god container.
  */
 class AppGraph(val app: Application) {
-    private val cipherEngine: CipherEngine = AndroidKeystoreCipherEngine()
+    val cipherEngine: CipherEngine = AndroidKeystoreCipherEngine()
     private val database: SalikDatabase = SalikDatabase.getInstance(app)
 
     val settingsRepository: SettingsRepository = SettingsRepository(
@@ -61,6 +61,12 @@ class AppGraph(val app: Application) {
         dataStore = app.salikKeyVaultDataStore,
         cipherEngine = cipherEngine
     )
+
+    val servicesStore: com.salik.agent.data.local.ServicesStore =
+        com.salik.agent.data.local.ServicesStore(
+            dataStore = app.salikKeyVaultDataStore,
+            cipherEngine = cipherEngine
+        )
 
     val liveSessionStore: LiveSessionStore = LiveSessionStore(
         dataStore = app.salikSettingsDataStore
@@ -86,7 +92,8 @@ class AppGraph(val app: Application) {
         keyVaultRepository = keyVaultRepository,
         settingsRepository = settingsRepository,
         cooldownTracker = cooldownTracker,
-        localLlmClient = localLlmClient
+        localLlmClient = localLlmClient,
+        servicesStore = servicesStore
     )
 
     lateinit var agentRuntime: AgentRuntime

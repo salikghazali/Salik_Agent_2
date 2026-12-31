@@ -13,7 +13,7 @@ enum class ProviderMode {
 
 data class LocalModelSpec(
     val id: String,
-    val modelKey: String, // Stored in UserPreferences.textModel as "local:<id>"
+    val modelKey: String,
     val displayName: String,
     val family: String,
     val fileName: String,
@@ -22,6 +22,7 @@ data class LocalModelSpec(
     val minRamGb: Int,
     val supportsVision: Boolean = false,
     val supportsTools: Boolean = true,
+    val isMediaPipeNative: Boolean = true,
     val languages: String = "Urdu · Hindi · English",
     val summary: String,
     val isDefaultRecommended: Boolean = false
@@ -29,45 +30,49 @@ data class LocalModelSpec(
 
 /**
  * Curated zero-API-key open-weight Android model catalog stored on-demand in filesDir/models/.
- * Keeping weights out of the APK preserves a small install size while giving 1-tap offline AI.
+ * Prioritizes .task / .litertlm bundles runnable directly by MediaPipe GenAI LlmInference
+ * (GPU with automatic CPU fallback) alongside downloadable Qwen 2.5 & DeepSeek-R1 reasoning models.
  */
 object LocalModelCatalog {
     const val LOCAL_MODEL_PREFIX = "local:"
 
     val models: List<LocalModelSpec> = listOf(
         LocalModelSpec(
+            id = "deepseek-r1-distill-qwen-1.5b",
+            modelKey = "${LOCAL_MODEL_PREFIX}deepseek-r1-distill-qwen-1.5b",
+            displayName = "DeepSeek-R1 Distill Qwen 1.5B",
+            family = "LiteRT / MediaPipe · Int8 Reasoning",
+            fileName = "deepseek_q8_ekv1280.task",
+            downloadUrl = "https://huggingface.co/litert-community/DeepSeek-R1-Distill-Qwen-1.5B/resolve/main/deepseek_q8_ekv1280.task",
+            approxSizeMb = 1790L,
+            minRamGb = 6,
+            isMediaPipeNative = true,
+            summary = "Real offline reasoning & math model powered by MediaPipe GenAI (GPU/CPU)."
+        ),
+        LocalModelSpec(
             id = "qwen2.5-1.5b-instruct",
             modelKey = "${LOCAL_MODEL_PREFIX}qwen2.5-1.5b-instruct",
             displayName = "Qwen 2.5 1.5B Instruct",
-            family = "Open-Weight GGUF · Q4_K_M",
-            fileName = "qwen2.5-1.5b-instruct-q4_k_m.gguf",
-            downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
-            approxSizeMb = 986L,
+            family = "LiteRT-LM · Q8 Multilingual",
+            fileName = "Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+            downloadUrl = "https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm",
+            approxSizeMb = 1650L,
             minRamGb = 4,
-            summary = "Fast offline chat & basic phone tools. Balanced for everyday phones.",
+            isMediaPipeNative = true,
+            summary = "Fast multilingual Urdu, Hindi, and English offline chat on-device.",
             isDefaultRecommended = true
-        ),
-        LocalModelSpec(
-            id = "qwen2.5-3b-instruct",
-            modelKey = "${LOCAL_MODEL_PREFIX}qwen2.5-3b-instruct",
-            displayName = "Qwen 2.5 3B Instruct",
-            family = "Open-Weight GGUF · Q4_K_M",
-            fileName = "qwen2.5-3b-instruct-q4_k_m.gguf",
-            downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf",
-            approxSizeMb = 1930L,
-            minRamGb = 6,
-            summary = "Stronger Urdu, Hindi, and English reasoning for 6GB+ RAM devices."
         ),
         LocalModelSpec(
             id = "gemma-3-1b-it",
             modelKey = "${LOCAL_MODEL_PREFIX}gemma-3-1b-it",
-            displayName = "Gemma 3 1B IT (LiteRT)",
+            displayName = "Gemma 3 1B IT (MediaPipe)",
             family = "Google AI Edge · Int4",
             fileName = "gemma3-1b-it-int4.task",
             downloadUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.task",
             approxSizeMb = 555L,
             minRamGb = 4,
-            summary = "Ultra-fast compact Google AI Edge model for 4GB+ RAM phones."
+            isMediaPipeNative = true,
+            summary = "Ultra-fast compact Google AI Edge .task model for 4GB+ RAM phones."
         ),
         LocalModelSpec(
             id = "gemma-3n-e2b-it",
@@ -79,6 +84,7 @@ object LocalModelCatalog {
             approxSizeMb = 2150L,
             minRamGb = 8,
             supportsVision = true,
+            isMediaPipeNative = true,
             summary = "On-device vision + text multimodal model for flagship 8GB+ RAM phones."
         ),
         LocalModelSpec(
@@ -90,17 +96,18 @@ object LocalModelCatalog {
             downloadUrl = "https://huggingface.co/litert-community/functiongemma-270m-it/resolve/main/functiongemma-270m-it.litertlm",
             approxSizeMb = 250L,
             minRamGb = 3,
+            isMediaPipeNative = true,
             summary = "Ultra-lightweight on-device tool calling specialist (~250 MB)."
         )
     )
 
     val cloudFreePresets: List<CloudPreset> = listOf(
         CloudPreset(
-            id = "gemini_flash",
-            name = "Google Gemini 2.5 Flash",
+            id = "gemini_flash_lite",
+            name = "Google Gemini 3.5 Flash Lite",
             providerLabel = "Gemini · Free Key",
             baseUrl = "https://generativelanguage.googleapis.com",
-            modelId = "gemini-2.5-flash",
+            modelId = "gemini-3.5-flash-lite",
             keyUrl = "https://aistudio.google.com/apikey",
             isGemini = true
         ),
@@ -118,7 +125,7 @@ object LocalModelCatalog {
             name = "OpenRouter Free Models",
             providerLabel = "OpenRouter · :free",
             baseUrl = "https://openrouter.ai/api/v1",
-            modelId = "meta-llama/llama-3.3-70b-instruct:free",
+            modelId = "deepseek/deepseek-r1:free",
             keyUrl = "https://openrouter.ai/keys",
             isGemini = false
         )

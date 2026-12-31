@@ -120,6 +120,8 @@ fun SalikShell(
                             onOpenTools = { navController.navigate(SalikDestination.TOOLS.route) },
                             onOpenKeyVault = { navController.navigate(SalikDestination.KEY_VAULT.route) },
                             onOpenVoiceVisualizer = { navController.navigate(SalikDestination.VOICE_VISUALIZER.route) },
+                            onOpenFinance = { navController.navigate(SalikDestination.FINANCE.route) },
+                            onOpenServices = { navController.navigate(SalikDestination.SERVICES.route) },
                             onRunVoicePrompt = { prompt ->
                                 pendingChatPrompt = prompt
                                 navigateTo(SalikDestination.CHAT)
@@ -153,6 +155,7 @@ fun SalikShell(
                             viewModel = vm,
                             onBack = { navigateTo(SalikDestination.HOME) },
                             onOpenSettings = { navController.navigate(SalikDestination.SETTINGS.route) },
+                            onOpenServices = { navController.navigate(SalikDestination.SERVICES.route) },
                             onOpenLive = { navController.navigate(SalikDestination.LIVE.route) },
                             onOpenTasks = { navController.navigate(SalikDestination.TASKS.route) },
                             initialPrompt = pendingChatPrompt,
@@ -169,6 +172,8 @@ fun SalikShell(
                                     PluginTarget.SETTINGS -> navController.navigate(SalikDestination.SETTINGS.route)
                                     PluginTarget.TOOLS -> navController.navigate(SalikDestination.TOOLS.route)
                                     PluginTarget.CHAT -> navigateTo(SalikDestination.CHAT)
+                                    PluginTarget.FINANCE -> navController.navigate(SalikDestination.FINANCE.route)
+                                    PluginTarget.SERVICES -> navController.navigate(SalikDestination.SERVICES.route)
                                 }
                             }
                         )
@@ -180,7 +185,8 @@ fun SalikShell(
                             onOpenAgents = { navController.navigate(SalikDestination.AGENTS.route) },
                             onOpenTasks = { navController.navigate(SalikDestination.TASKS.route) },
                             onOpenTools = { navController.navigate(SalikDestination.TOOLS.route) },
-                            onOpenTelegram = { navController.navigate(SalikDestination.TELEGRAM.route) }
+                            onOpenTelegram = { navController.navigate(SalikDestination.TELEGRAM.route) },
+                            onOpenServices = { navController.navigate(SalikDestination.SERVICES.route) }
                         )
                     }
                     composable(SalikDestination.LIVE.route) {
@@ -232,7 +238,10 @@ fun SalikShell(
                                 failoverRouter = appGraph.failoverRouter
                             )
                         )
-                        SettingsScreen(viewModel = vm)
+                        SettingsScreen(
+                            viewModel = vm,
+                            onOpenServices = { navController.navigate(SalikDestination.SERVICES.route) }
+                        )
                     }
                     composable(SalikDestination.TOOLS.route) {
                         ToolManagementScreen(onBack = { navController.popBackStack() })
@@ -263,6 +272,21 @@ fun SalikShell(
                             initialLanguage = prefs.language,
                             onBack = { navController.popBackStack() },
                             onRunCommand = { prompt ->
+                                pendingChatPrompt = prompt
+                                navigateTo(SalikDestination.CHAT)
+                            }
+                        )
+                    }
+                    composable(SalikDestination.SERVICES.route) {
+                        com.salik.agent.ui.settings.ServicesManagerScreen(
+                            onBack = { navController.popBackStack() },
+                            onOpenModels = { navController.navigate(SalikDestination.SETTINGS.route) }
+                        )
+                    }
+                    composable(SalikDestination.FINANCE.route) {
+                        com.salik.agent.ui.finance.FinanceDashboardScreen(
+                            onBack = { navController.popBackStack() },
+                            onAskSalik = { prompt ->
                                 pendingChatPrompt = prompt
                                 navigateTo(SalikDestination.CHAT)
                             }

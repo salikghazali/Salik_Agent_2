@@ -16,7 +16,7 @@ object SseParser {
     }
 
     fun parseGeminiDeltaText(jsonPayload: String): String {
-        val root = JSONObject(jsonPayload)
+        val root = runCatching { JSONObject(jsonPayload) }.getOrNull() ?: return ""
         val candidates = root.optJSONArray("candidates") ?: return ""
         if (candidates.length() == 0) return ""
         val content = candidates.optJSONObject(0)?.optJSONObject("content") ?: return ""
@@ -24,12 +24,26 @@ object SseParser {
         val builder = StringBuilder()
         for (i in 0 until parts.length()) {
             val part = parts.optJSONObject(i) ?: continue
+            // Skip internal thinking-only tokens from rendering prematurely
+            if (part.optBoolean("thought", false)) continue
             val text = part.optString("text", "")
             if (text.isNotEmpty()) {
                 builder.append(text)
             }
         }
         return builder.toString()
+    }
+
+    fun parseGeminiEmptyReason(jsonPayload: String): String? {
+        val root = runCatching { JSONObject(jsonPayload) }.getOrNull() ?: return null
+        val blockReason = root.optJSONObject("promptFeedback")?.optString("blockReason", "")
+        if (!blockReason.isNullOrBlank()) return "Blocked by safety filter ($blockReason)."
+        val cand = root.optJSONArray("candidates")?.optJSONObject(0) ?: return null
+        val finishReason = cand.optString("finishReason", "")
+        return when {
+            finishReason.isBlank() || finishReason == "STOP" -> null
+            else -> "Response stopped early ($finishReason)."
+        }
     }
 
     fun parseGeminiErrorMessage(rawBody: String, statusCode: Int): String {

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.salik.agent.data.model.AgentIntelligenceMode
 import com.salik.agent.data.model.AppLanguage
 import com.salik.agent.data.model.AppPalette
 import com.salik.agent.data.model.AssistantPersona
@@ -43,7 +44,8 @@ class SettingsRepository(
                 openAiModel = prefs[KEY_OPENAI_MODEL] ?: "",
                 assistantName = prefs[KEY_ASSISTANT_NAME]?.takeIf { it.isNotBlank() }
                     ?: UserPreferences.DEFAULT_ASSISTANT_NAME,
-                persona = AssistantPersona.fromKey(prefs[KEY_ASSISTANT_PERSONA])
+                persona = AssistantPersona.fromKey(prefs[KEY_ASSISTANT_PERSONA]),
+                intelligenceMode = AgentIntelligenceMode.fromKey(prefs[KEY_INTELLIGENCE_MODE])
             )
         }
 
@@ -101,6 +103,10 @@ class SettingsRepository(
         }
     }
 
+    suspend fun setIntelligenceMode(mode: AgentIntelligenceMode) {
+        dataStore.edit { it[KEY_INTELLIGENCE_MODE] = mode.storageKey }
+    }
+
     companion object {
         private val KEY_LANGUAGE = stringPreferencesKey("language_code")
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
@@ -114,5 +120,6 @@ class SettingsRepository(
         private val KEY_OPENAI_MODEL = stringPreferencesKey("openai_model")
         private val KEY_ASSISTANT_NAME = stringPreferencesKey("assistant_name")
         private val KEY_ASSISTANT_PERSONA = stringPreferencesKey("assistant_persona")
+        private val KEY_INTELLIGENCE_MODE = stringPreferencesKey("intelligence_mode")
     }
 }

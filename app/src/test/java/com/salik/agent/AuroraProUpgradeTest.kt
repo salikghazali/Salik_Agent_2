@@ -15,9 +15,11 @@ class AuroraProUpgradeTest {
 
     @Test
     fun normalizeTextModel_migratesLegacyInvalidModel() {
-        assertEquals("gemini-2.5-flash", UserPreferences.normalizeTextModel("gemini-3.8-flash"))
-        assertEquals("gemini-2.5-flash", UserPreferences.normalizeTextModel(""))
-        assertEquals("gemini-2.5-flash", UserPreferences.normalizeTextModel("   "))
+        assertEquals("gemini-3.5-flash-lite", UserPreferences.normalizeTextModel("gemini-3.8-flash"))
+        assertEquals("gemini-3.5-flash-lite", UserPreferences.normalizeTextModel("gemini-2.5-flash"))
+        assertEquals("gemini-3.5-flash-lite", UserPreferences.normalizeTextModel("models/gemini-2.5-flash"))
+        assertEquals("gemini-3.5-flash-lite", UserPreferences.normalizeTextModel(""))
+        assertEquals("gemini-3.5-flash-lite", UserPreferences.normalizeTextModel("   "))
         assertEquals("gemini-2.5-pro", UserPreferences.normalizeTextModel("gemini-2.5-pro"))
     }
 
@@ -41,7 +43,7 @@ class AuroraProUpgradeTest {
     fun defaults_useAuroraLightAndValidModels() {
         val prefs = UserPreferences()
         assertEquals(ThemeMode.LIGHT, prefs.themeMode)
-        assertEquals("gemini-2.5-flash", prefs.textModel)
+        assertEquals("gemini-3.5-flash-lite", prefs.textModel)
         assertEquals("gemini-2.5-flash-native-audio-preview-12-2025", prefs.liveModel)
     }
 
@@ -64,7 +66,7 @@ class AuroraProUpgradeTest {
         )
         assertTrue(
             ChatViewModel.formatActionableError(IllegalStateException("HTTP 404 model not found"))
-                .contains("gemini-2.5-flash")
+                .contains("gemini-3.5-flash-lite")
         )
         assertTrue(
             ChatViewModel.formatActionableError(IllegalStateException("HTTP 401 API_KEY_INVALID"))

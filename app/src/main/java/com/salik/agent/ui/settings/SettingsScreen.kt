@@ -36,7 +36,8 @@ import com.salik.agent.ui.i18n.LocalSalikStrings
 
 @Composable
 fun SettingsScreen(
-    viewModel: SettingsViewModel
+    viewModel: SettingsViewModel,
+    onOpenServices: () -> Unit = {}
 ) {
     val strings = LocalSalikStrings.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -95,6 +96,17 @@ fun SettingsScreen(
                             color = MaterialTheme.colorScheme.onBackground,
                             modifier = Modifier.padding(horizontal = 4.dp)
                         )
+
+                        Button(
+                            onClick = onOpenServices,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                                .testTag("settings_open_services_button")
+                        ) {
+                            Text("Manage AI Services (18 Providers & Failover)")
+                        }
 
                         SettingsApiKeysSection(
                             vault = current.vault,

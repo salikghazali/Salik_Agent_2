@@ -9,6 +9,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -366,25 +367,37 @@ fun VoiceVisualizerScreen(
                 }
             }
 
-            // Hero Robot + 21-bar live reactive frequency visualizer
-            AuroraRobotOrb(
-                size = 162.dp,
-                mood = when {
-                    isActiveWave -> RobotMood.LISTENING
-                    transcript.isNotBlank() -> RobotMood.SUCCESS
-                    else -> RobotMood.IDLE
-                },
-                audioLevel = audioLevel,
-                onOrbClick = {
-                    if (demoPreviewMode) {
-                        activeDemoPhrase = demoPhrases.random()
-                    } else if (hasMicPermission) {
-                        startRealListening(selectedLang)
-                    } else {
-                        permLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            // Hero Robot + smooth audio-reactive particle physics Canvas + 21-bar live reactive waveform
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(196.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                AudioParticleField(
+                    isActive = isActiveWave,
+                    audioLevel = if (isActiveWave) audioLevel.coerceAtLeast(0.30f) else 0.12f,
+                    modifier = Modifier.fillMaxSize()
+                )
+                AuroraRobotOrb(
+                    size = 162.dp,
+                    mood = when {
+                        isActiveWave -> RobotMood.LISTENING
+                        transcript.isNotBlank() -> RobotMood.SUCCESS
+                        else -> RobotMood.IDLE
+                    },
+                    audioLevel = audioLevel,
+                    onOrbClick = {
+                        if (demoPreviewMode) {
+                            activeDemoPhrase = demoPhrases.random()
+                        } else if (hasMicPermission) {
+                            startRealListening(selectedLang)
+                        } else {
+                            permLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        }
                     }
-                }
-            )
+                )
+            }
 
             AuroraVoiceWaveform(
                 isActive = isActiveWave,
@@ -600,6 +613,51 @@ fun VoiceVisualizerScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AudioParticleField(
+    isActive: Boolean,
+    audioLevel: Float,
+    modifier: Modifier = Modifier
+) {
+    val infiniteTransition = androidx.compose.animation.core.rememberInfiniteTransition(label = "voice_particles")
+    val phase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = (Math.PI * 2.0).toFloat(),
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(durationMillis = 5600, easing = androidx.compose.animation.core.LinearEasing)
+        ),
+        label = "particle_phase"
+    )
+    val palette = listOf(
+        AuroraLavender,
+        Color(0xFF7DD3FC),
+        Color(0xFF86EFAC),
+        Color(0xFFFDBA74)
+    )
+    val energy = audioLevel.coerceIn(0f, 1f)
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val baseRadius = size.minDimension * 0.42f
+        val count = 24
+        for (i in 0 until count) {
+            val angleBase = (i.toFloat() / count) * (Math.PI * 2.0).toFloat()
+            val angle = angleBase + phase * if (i % 2 == 0) 1f else -0.7f
+            val wave = kotlin.math.sin(((phase * 2f) + (i * 0.9f)).toDouble()).toFloat()
+            val radiusBoost = if (isActive) energy * 26.dp.toPx() * (0.5f + 0.5f * wave) else 4.dp.toPx() * wave
+            val r = baseRadius + radiusBoost
+            val x = cx + (kotlin.math.cos(angle.toDouble()).toFloat() * r)
+            val y = cy + (kotlin.math.sin(angle.toDouble()).toFloat() * r * 0.72f)
+            val dotRadius = if (isActive) (2.5f + energy * 4.5f + (i % 3)).dp.toPx() else (2.2f + (i % 2)).dp.toPx()
+            drawCircle(
+                color = palette[i % palette.size].copy(alpha = if (isActive) 0.35f + energy * 0.45f else 0.22f),
+                radius = dotRadius,
+                center = androidx.compose.ui.geometry.Offset(x, y)
+            )
         }
     }
 }

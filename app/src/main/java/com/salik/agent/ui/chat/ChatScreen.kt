@@ -99,6 +99,7 @@ fun ChatScreen(
     viewModel: ChatViewModel,
     onBack: () -> Unit = {},
     onOpenSettings: () -> Unit,
+    onOpenServices: () -> Unit = onOpenSettings,
     onOpenLive: () -> Unit = {},
     onOpenTasks: () -> Unit = {},
     initialPrompt: String? = null,
@@ -205,14 +206,22 @@ fun ChatScreen(
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = state.preferences.textModel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Surface(
+                        onClick = onOpenServices,
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.Transparent,
+                        modifier = Modifier.testTag("chat_model_selector_pill")
+                    ) {
+                        Text(
+                            text = "${state.preferences.textModel} · Switch",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AuroraLavender,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
                 }
 
                 Surface(
@@ -331,6 +340,47 @@ fun ChatScreen(
                     QuickActionPill("Model Settings", Icons.Outlined.SwapHoriz) {
                         showPlusMenu = false
                         onOpenSettings()
+                    }
+                }
+            }
+
+            // Intelligence Mode routing pills (Auto | Fast | Thinking | Research)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 14.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                com.salik.agent.data.model.AgentIntelligenceMode.entries.forEach { mode ->
+                    val active = state.preferences.intelligenceMode == mode
+                    val label = when (mode) {
+                        com.salik.agent.data.model.AgentIntelligenceMode.AUTO -> "Auto"
+                        com.salik.agent.data.model.AgentIntelligenceMode.FAST -> "Fast"
+                        com.salik.agent.data.model.AgentIntelligenceMode.THINKING -> "Thinking"
+                        com.salik.agent.data.model.AgentIntelligenceMode.DEEP_RESEARCH -> "Research"
+                    }
+                    Surface(
+                        onClick = { viewModel.setIntelligenceMode(mode) },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (active) glass.ctaFill else glass.cardFill,
+                        shadowElevation = if (glass.isDark || active) 0.dp else 2.dp,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("chat_mode_${mode.name.lowercase()}")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (active) glass.ctaContent else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                     }
                 }
             }

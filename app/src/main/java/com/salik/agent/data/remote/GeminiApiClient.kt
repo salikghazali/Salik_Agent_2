@@ -103,11 +103,14 @@ class GeminiApiClient(
                 }
                 val source = response.body?.source()
                     ?: throw IOException("Empty streaming response from Gemini")
+                var emittedAny = false
+                var emptyReason: String? = null
                 while (!source.exhausted()) {
                     val line = source.readUtf8Line() ?: break
                     val data = SseParser.extractSseDataPayload(line) ?: continue
                     val deltaText = SseParser.parseGeminiDeltaText(data)
                     if (deltaText.isNotEmpty()) {
+                        emittedAny = true
                         emit(
                             LlmStreamEvent.Delta(
                                 text = deltaText,
@@ -115,7 +118,14 @@ class GeminiApiClient(
                                 providerLabel = PROVIDER_LABEL
                             )
                         )
+                    } else if (emptyReason == null) {
+                        emptyReason = SseParser.parseGeminiEmptyReason(data)
                     }
+                }
+                if (!emittedAny) {
+                    throw IOException(
+                        emptyReason ?: "Model $safeModel returned an empty response. Switch to gemini-3.5-flash-lite or another provider."
+                    )
                 }
                 emit(LlmStreamEvent.Completed(model = safeModel, providerLabel = PROVIDER_LABEL))
             }

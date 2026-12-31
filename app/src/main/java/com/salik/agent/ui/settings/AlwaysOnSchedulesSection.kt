@@ -119,6 +119,30 @@ fun AlwaysOnSchedulesSection() {
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) { Text("Battery") }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        com.salik.agent.service.alwayson.SalikRecurringScheduler.schedule(context, 30L)
+                        com.salik.agent.core.logging.EncryptedLogExporter.record("Settings", "Scheduled 30m recurring health check-in")
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("recurring_checkin_start")
+                ) { Text("Auto Check-in (30m)") }
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            val prefs = com.salik.agent.data.model.UserPreferences()
+                            val json = com.salik.agent.core.logging.EncryptedLogExporter.buildEncryptedExportJson(
+                                cipherEngine = appGraph.cipherEngine,
+                                activeModel = prefs.textModel,
+                                toolCount = appGraph.toolRegistry.listAll().size,
+                                health = health
+                            )
+                            com.salik.agent.core.logging.EncryptedLogExporter.shareEncryptedExport(context, json)
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("export_encrypted_logs_button")
+                ) { Text("Export Logs (AES)") }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

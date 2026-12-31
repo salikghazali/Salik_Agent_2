@@ -70,7 +70,8 @@ fun BotRoomScreen(
     onOpenAgents: () -> Unit,
     onOpenTasks: () -> Unit,
     onOpenTools: () -> Unit,
-    onOpenTelegram: () -> Unit = onOpenSettings
+    onOpenTelegram: () -> Unit = onOpenSettings,
+    onOpenServices: () -> Unit = onOpenSettings
 ) {
     val context = LocalContext.current
     val appGraph = (context.applicationContext as SalikApp).appGraph
@@ -294,6 +295,8 @@ fun BotRoomScreen(
                 RoomRow("Voice Output & Live", "Gemini Live", onOpenLive)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 RoomRow("Model Selection", prefs.textModel, onOpenSettings)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                RoomRow("AI Services & Keys", "18 providers", onOpenServices)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 RoomRow("Tool Management", "${appGraph.toolRegistry.listAll().size} tools", onOpenTools)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

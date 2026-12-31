@@ -45,9 +45,9 @@ class SalikUpgradeV8Test {
     @Test
     fun localModelCatalog_containsFreeModelsAndDetectsPrefix() {
         assertTrue(LocalModelCatalog.models.size >= 5)
-        assertTrue(LocalModelCatalog.models.any { it.id == "qwen2.5-1.5b-instruct" && it.isDefaultRecommended })
+        assertTrue(LocalModelCatalog.models.any { it.id == "deepseek-r1-distill-qwen-1.5b" })
         assertTrue(LocalModelCatalog.isLocalModelKey("local:gemma-3-1b-it"))
-        assertFalse(LocalModelCatalog.isLocalModelKey("gemini-2.5-flash"))
+        assertFalse(LocalModelCatalog.isLocalModelKey("gemini-3.5-flash-lite"))
         assertTrue(LocalModelCatalog.cloudFreePresets.size >= 3)
     }
 

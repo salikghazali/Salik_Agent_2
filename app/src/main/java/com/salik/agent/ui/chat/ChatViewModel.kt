@@ -17,6 +17,7 @@ import com.salik.agent.data.local.db.ChatRepository
 import com.salik.agent.data.local.db.ConversationEntity
 import com.salik.agent.data.local.db.MessageEntity
 import com.salik.agent.data.localai.LocalModelCatalog
+import com.salik.agent.data.model.AgentIntelligenceMode
 import com.salik.agent.data.model.UserPreferences
 import com.salik.agent.data.model.VaultSnapshot
 import com.salik.agent.data.remote.ChatTurn
@@ -169,6 +170,10 @@ class ChatViewModel(
         showArchived.value = archived
     }
 
+    fun setIntelligenceMode(mode: AgentIntelligenceMode) {
+        viewModelScope.launch { settingsRepository.setIntelligenceMode(mode) }
+    }
+
     fun startNewConversation() {
         stopStreaming()
         activeConversationId.value = null
@@ -273,10 +278,18 @@ class ChatViewModel(
                 )
                 assistantMsgId = streamingMsg.id
 
+                val resolvedMode = resolveEffectiveMode(userPrompt, currentState.preferences.intelligenceMode)
+                val modeInstruction = when (resolvedMode) {
+                    AgentIntelligenceMode.FAST -> "Mode: FAST. Give a concise, direct, low-latency answer."
+                    AgentIntelligenceMode.THINKING -> "Mode: THINKING. Plan step by step, verify assumptions, and double-check calculations or tool results before answering."
+                    AgentIntelligenceMode.DEEP_RESEARCH -> "Mode: DEEP RESEARCH. Use web search tools when available, compare multiple sources, and synthesize a structured, cited report."
+                    AgentIntelligenceMode.AUTO -> DEFAULT_SYSTEM_INSTRUCTION
+                }
+
                 val systemInstruction = DeviceContextProvider.buildSystemInstruction(
                     context = appContext,
                     language = currentState.preferences.language,
-                    extraInstruction = DEFAULT_SYSTEM_INSTRUCTION
+                    extraInstruction = "$modeInstruction\n$DEFAULT_SYSTEM_INSTRUCTION"
                 )
 
                 // Use real Gemini Function Calling loop whenever a cloud Gemini key & ToolRegistry are active!
@@ -346,6 +359,11 @@ class ChatViewModel(
                         is LlmStreamEvent.Completed -> {
                             usedModel = event.model
                             usedProvider = event.providerLabel
+                            if (accumulated.isBlank()) {
+                                throw IllegalStateException(
+                                    "Model $usedModel returned an empty response. Try gemini-3.5-flash-lite or another configured service."
+                                )
+                            }
                             chatRepository.updateMessage(
                                 id = assistantMsgId,
                                 conversationId = conversationId,
@@ -531,17 +549,32 @@ class ChatViewModel(
         private const val DEFAULT_SYSTEM_INSTRUCTION =
             "Prefer concise, well-structured answers with clear units and verified tool outputs."
 
+        fun resolveEffectiveMode(prompt: String, selected: AgentIntelligenceMode): AgentIntelligenceMode {
+            if (selected != AgentIntelligenceMode.AUTO) return selected
+            val p = prompt.lowercase()
+            return when {
+                p.contains("research") || p.contains("compare") || p.contains("latest news") ||
+                    p.contains("تحقیق") || p.contains("موازنہ") || p.contains("तुलना") ||
+                    p.contains("रिसर्च") -> AgentIntelligenceMode.DEEP_RESEARCH
+                p.contains("code") || p.contains("debug") || p.contains("solve") ||
+                    p.contains("plan") || p.contains("calculate") || p.contains("step by step") ||
+                    p.contains("حساب") || p.contains("منصوبہ") || prompt.length > 180 -> AgentIntelligenceMode.THINKING
+                else -> AgentIntelligenceMode.FAST
+            }
+        }
+
         fun formatActionableError(err: Throwable): String {
             val raw = KeyMasker.redactSecrets(err.message ?: "Request failed")
             return when {
                 raw.contains("NO_KEYS_CONFIGURED", ignoreCase = true) ->
                     "NO_KEYS_CONFIGURED"
-                raw.contains("404") || raw.contains("not found", ignoreCase = true) ->
-                    "Model not found (HTTP 404). Open Model Selection and choose gemini-2.5-flash or gemini-2.5-pro."
+                raw.contains("404") || raw.contains("not found", ignoreCase = true) ||
+                    raw.contains("no longer available", ignoreCase = true) ->
+                    "Model unavailable (HTTP 404). Open Services / Models and switch to gemini-3.5-flash-lite or another active provider."
                 raw.contains("401") || raw.contains("403") || raw.contains("API_KEY_INVALID", ignoreCase = true) ->
-                    "Invalid or unauthorized API key. Verify your Gemini key in Settings."
+                    "Invalid or unauthorized API key. Verify your API key in Settings."
                 raw.contains("429") || raw.contains("quota", ignoreCase = true) ->
-                    "Rate limit reached (HTTP 429). Wait a moment or add another project API key."
+                    "Rate limit reached (HTTP 429). Wait a moment or add a fallback provider in Services."
                 else -> raw
             }
         }
