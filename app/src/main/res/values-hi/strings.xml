@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">सालिक एजेंट</string>
+    <string name="accessibility_service_description">केवल आपके कहने पर सालिक एजेंट को स्क्रीन के तत्व पढ़ने, टैप/स्क्रॉल करने और स्क्रीनशॉट लेने की अनुमति देता है।</string>
+    <string name="live_notif_channel_name">लाइव वॉइस सत्र</string>
+    <string name="live_notif_title">सालिक लाइव आवाज़ सक्रिय है</string>
+    <string name="live_notif_mute">म्यूट</string>
+    <string name="live_notif_unmute">अनम्यूट</string>
+    <string name="live_notif_stop">रोकें</string>
+    <string name="always_on_notif_channel">बैकग्राउंड एजेंट सेवा</string>
+    <string name="always_on_notif_title">सालिक एजेंट मॉनिटर सक्रिय है</string>
+    <string name="quick_tile_label">सालिक लाइव</string>
+    <string name="what_i_can_do_title">मैं क्या कर सकता हूँ</string>
+    <string name="what_i_can_do_all">सभी</string>
+    <string name="what_i_can_do_favorites">पसंदीदा</string>
+    <string name="what_i_can_do_more">और देखें</string>
+    <string name="what_i_can_do_less">कम दिखाएं</string>
+    <string name="what_i_can_do_search_hint">टेम्पलेट खोजें…</string>
+    <string name="what_i_can_do_templates_count">%1$d टेम्पलेट</string>
+    <string name="mini_composer_new_chat">नई चैट</string>
+    <string name="mini_composer_voice_output">आवाज़ में सुनें</string>
+    <string name="mini_composer_expand">पूरी चैट खोलें</string>
+    <string name="mini_composer_placeholder">प्रॉम्प्ट संपादित करें या सालिक एजेंट से पूछें…</string>
+    <string name="mini_composer_ask_first_badge">विवरण कम होने पर पहले पूछेगा</string>
+    <string name="mini_composer_guided_badge">मार्गदर्शन · कोई स्क्रीनशॉट नहीं</string>
+    <string name="ai_reference_disclaimer">एआई के उत्तर केवल संदर्भ के लिए हैं।</string>
+</resources>

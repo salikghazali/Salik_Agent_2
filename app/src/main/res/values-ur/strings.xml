@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">سالک ایجنٹ</string>
+    <string name="accessibility_service_description">سالک ایجنٹ کو صرف آپ کے حکم پر اسکرین کے عناصر پڑھنے، ٹیپ/اسکرول کرنے اور اسکرین شاٹ لینے کی اجازت دیتا ہے۔</string>
+    <string name="live_notif_channel_name">لائیو وائس سیشن</string>
+    <string name="live_notif_title">سالک لائیو آواز فعال ہے</string>
+    <string name="live_notif_mute">میوٹ</string>
+    <string name="live_notif_unmute">ان میوٹ</string>
+    <string name="live_notif_stop">روکیں</string>
+    <string name="always_on_notif_channel">بیک گراؤنڈ ایجنٹ سروس</string>
+    <string name="always_on_notif_title">سالک ایجنٹ مانیٹر فعال ہے</string>
+    <string name="quick_tile_label">سالک لائیو</string>
+    <string name="what_i_can_do_title">میں کیا کر سکتا ہوں</string>
+    <string name="what_i_can_do_all">سب</string>
+    <string name="what_i_can_do_favorites">پسندیدہ</string>
+    <string name="what_i_can_do_more">مزید</string>
+    <string name="what_i_can_do_less">کم دکھائیں</string>
+    <string name="what_i_can_do_search_hint">ٹیمپلیٹ تلاش کریں…</string>
+    <string name="what_i_can_do_templates_count">%1$d ٹیمپلیٹس</string>
+    <string name="mini_composer_new_chat">نئی چیٹ</string>
+    <string name="mini_composer_voice_output">آواز میں سنیں</string>
+    <string name="mini_composer_expand">مکمل چیٹ کھولیں</string>
+    <string name="mini_composer_placeholder">پرامپٹ میں ترمیم کریں یا سوال پوچھیں…</string>
+    <string name="mini_composer_ask_first_badge">تفصیل کم ہو تو پہلے پوچھے گا</string>
+    <string name="mini_composer_guided_badge">رہنمائی · کوئی اسکرین شاٹ نہیں</string>
+    <string name="ai_reference_disclaimer">اے آئی کے جوابات صرف رہنمائی کے لیے ہیں۔</string>
+</resources>

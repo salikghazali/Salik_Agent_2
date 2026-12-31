@@ -1,0 +1,203 @@
+package com.salik.agent
+
+import android.app.Application
+import com.salik.agent.core.agent.AgentRuntime
+import com.salik.agent.core.agent.GeminiAgentModelGateway
+import com.salik.agent.core.agent.PolicyEngine
+import com.salik.agent.core.agent.ToolExecutionContext
+import com.salik.agent.core.agent.ToolRegistry
+import com.salik.agent.core.agent.tools.DelegateToAgentTool
+import com.salik.agent.core.agent.tools.DeviceStatusTool
+import com.salik.agent.core.agent.tools.GlobalNavTool
+import com.salik.agent.core.agent.tools.ListApprovedMemoryTool
+import com.salik.agent.core.agent.tools.OpenAppTool
+import com.salik.agent.core.agent.tools.OpenUrlTool
+import com.salik.agent.core.agent.tools.ProposeMemoryFactTool
+import com.salik.agent.core.agent.tools.ReadScreenTool
+import com.salik.agent.core.agent.tools.SwipeScrollTool
+import com.salik.agent.core.agent.tools.TakeScreenshotTool
+import com.salik.agent.core.agent.tools.TapTool
+import com.salik.agent.core.agent.tools.TypeTextTool
+import com.salik.agent.core.agent.tools.WaitForElementTool
+import com.salik.agent.core.agent.tools.WebFetchTool
+import com.salik.agent.core.agent.tools.WebSearchTool
+import com.salik.agent.core.crypto.AndroidKeystoreCipherEngine
+import com.salik.agent.core.crypto.CipherEngine
+import com.salik.agent.data.local.KeyVaultRepository
+import com.salik.agent.data.local.LiveSessionStore
+import com.salik.agent.data.local.SettingsRepository
+import com.salik.agent.data.local.db.AgentRepository
+import com.salik.agent.data.local.db.ChatRepository
+import com.salik.agent.data.local.db.SalikDatabase
+import com.salik.agent.data.local.db.WorkspaceRepository
+import com.salik.agent.data.local.salikKeyVaultDataStore
+import com.salik.agent.data.local.salikSettingsDataStore
+import com.salik.agent.data.remote.KeyCooldownTracker
+import com.salik.agent.data.remote.LlmFailoverRouter
+import com.salik.agent.service.FloatingAssistantBubble
+import com.salik.agent.service.FloatingStopOverlay
+import com.salik.agent.service.ScreenSnapshotHolder
+import com.salik.agent.service.alwayson.AgentHealthStore
+import com.salik.agent.service.live.GeminiLiveClient
+import com.salik.agent.service.telegram.TelegramBridge
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+/**
+ * Lightweight dependency holder scoped to the application lifecycle.
+ * Keeps screen ViewModels decoupled from Context and avoids a god container.
+ */
+class AppGraph(val app: Application) {
+    private val cipherEngine: CipherEngine = AndroidKeystoreCipherEngine()
+    private val database: SalikDatabase = SalikDatabase.getInstance(app)
+
+    val settingsRepository: SettingsRepository = SettingsRepository(
+        dataStore = app.salikSettingsDataStore
+    )
+
+    val keyVaultRepository: KeyVaultRepository = KeyVaultRepository(
+        dataStore = app.salikKeyVaultDataStore,
+        cipherEngine = cipherEngine
+    )
+
+    val liveSessionStore: LiveSessionStore = LiveSessionStore(
+        dataStore = app.salikSettingsDataStore
+    )
+
+    val healthStore: AgentHealthStore = AgentHealthStore(
+        dataStore = app.salikSettingsDataStore
+    )
+
+    val chatRepository: ChatRepository = ChatRepository(database.chatDao())
+    val agentRepository: AgentRepository = AgentRepository(database.agentDao())
+    val workspaceRepository: WorkspaceRepository = WorkspaceRepository(database.workspaceDao())
+
+    val cooldownTracker: KeyCooldownTracker = KeyCooldownTracker()
+
+    val localModelDownloader: com.salik.agent.data.localai.LocalModelDownloader =
+        com.salik.agent.data.localai.LocalModelDownloader(app)
+
+    val localLlmClient: com.salik.agent.data.localai.LocalLlmClient =
+        com.salik.agent.data.localai.LocalLlmClient(app, localModelDownloader)
+
+    val failoverRouter: LlmFailoverRouter = LlmFailoverRouter(
+        keyVaultRepository = keyVaultRepository,
+        settingsRepository = settingsRepository,
+        cooldownTracker = cooldownTracker,
+        localLlmClient = localLlmClient
+    )
+
+    lateinit var agentRuntime: AgentRuntime
+        private set
+
+    val toolRegistry: ToolRegistry = ToolRegistry().apply {
+        registerAll(
+            listOf(
+                DeviceStatusTool(app),
+                com.salik.agent.core.agent.tools.GetCurrentTimeTool(),
+                com.salik.agent.core.agent.tools.GetBatteryInfoTool(app),
+                com.salik.agent.core.agent.tools.GetStorageInfoTool(app),
+                com.salik.agent.core.agent.tools.GetNetworkInfoTool(app),
+                com.salik.agent.core.agent.tools.ToggleFlashlightTool(app),
+                com.salik.agent.core.agent.tools.SetAlarmTool(app),
+                com.salik.agent.core.agent.tools.AddCalendarEventTool(app),
+                com.salik.agent.core.agent.tools.DialContactTool(app),
+                com.salik.agent.core.agent.tools.ComposeSmsTool(app),
+                com.salik.agent.core.agent.tools.ShareTextTool(app),
+                com.salik.agent.core.agent.tools.OpenDeviceSettingsTool(app),
+                ReadScreenTool(),
+                TakeScreenshotTool(),
+                WaitForElementTool(),
+                TapTool(longPress = false),
+                TapTool(longPress = true),
+                SwipeScrollTool(isScroll = true),
+                SwipeScrollTool(isScroll = false),
+                TypeTextTool(),
+                GlobalNavTool.back(),
+                GlobalNavTool.home(),
+                GlobalNavTool.recents(),
+                GlobalNavTool.notifications(),
+                OpenAppTool(app),
+                OpenUrlTool(app),
+                ListApprovedMemoryTool(workspaceRepository),
+                ProposeMemoryFactTool(workspaceRepository),
+                DelegateToAgentTool(workspaceRepository) { agentRuntime },
+                WebFetchTool(),
+                WebSearchTool()
+            )
+        )
+    }
+
+    val policyEngine: PolicyEngine = PolicyEngine()
+
+    val modelGateway: GeminiAgentModelGateway = GeminiAgentModelGateway(
+        keyVaultRepository = keyVaultRepository,
+        settingsRepository = settingsRepository,
+        cooldownTracker = cooldownTracker
+    )
+
+    val assistantBubble: FloatingAssistantBubble = FloatingAssistantBubble(context = app)
+
+    private val stopOverlay: FloatingStopOverlay = FloatingStopOverlay(
+        context = app,
+        onStopRequested = {
+            if (::agentRuntime.isInitialized) {
+                agentRuntime.cancelAllJobs()
+            }
+        }
+    )
+
+    init {
+        agentRuntime = AgentRuntime(
+            toolRegistry = toolRegistry,
+            policyEngine = policyEngine,
+            modelGateway = modelGateway,
+            agentRepository = agentRepository,
+            contextProvider = {
+                val snap = ScreenSnapshotHolder.latestSnapshot
+                ToolExecutionContext(
+                    taskId = "",
+                    activePackageName = snap.packageName,
+                    activeScreenText = snap.combinedText,
+                    hasPasswordField = snap.hasPasswordField
+                )
+            },
+            onControlStateChanged = { isControlling ->
+                stopOverlay.setVisible(isControlling)
+            }
+        )
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            keyVaultRepository.seedBuildConfigGeminiKeyIfNeeded(BuildConfig.GEMINI_API_KEY)
+        }
+    }
+
+    val liveClient: GeminiLiveClient = GeminiLiveClient(
+        context = app,
+        keyVaultRepository = keyVaultRepository,
+        settingsRepository = settingsRepository,
+        liveSessionStore = liveSessionStore,
+        toolRegistry = toolRegistry,
+        agentRuntime = agentRuntime
+    )
+
+    val telegramBridge: TelegramBridge = TelegramBridge(
+        keyVaultRepository = keyVaultRepository,
+        agentRuntime = agentRuntime,
+        context = app,
+        settingsRepository = settingsRepository,
+        chatRepository = chatRepository,
+        failoverRouter = failoverRouter
+    )
+}
+
+class SalikApp : Application() {
+    lateinit var appGraph: AppGraph
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        appGraph = AppGraph(this)
+    }
+}

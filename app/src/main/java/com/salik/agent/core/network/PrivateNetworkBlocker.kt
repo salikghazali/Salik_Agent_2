@@ -1,0 +1,80 @@
+package com.salik.agent.core.network
+
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.URI
+
+/**
+ * Prevents SSRF and local network access when fetching web pages from agent tools.
+ * Blocks non-http(s) schemes, localhost, loopback, RFC1918 private ranges,
+ * link-local / cloud metadata addresses (169.254.x.x), and IPv6 local ranges.
+ */
+object PrivateNetworkBlocker {
+
+    fun validatePublicHttpUrl(rawUrl: String): Result<URI> {
+        val trimmed = rawUrl.trim()
+        val uri = runCatching { URI(trimmed) }.getOrElse {
+            return Result.failure(IllegalArgumentException("Malformed URL"))
+        }
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme != "http" && scheme != "https") {
+            return Result.failure(IllegalArgumentException("Only http:// and https:// URLs are allowed"))
+        }
+        val host = uri.host?.lowercase()?.trim().orEmpty()
+        if (host.isEmpty()) {
+            return Result.failure(IllegalArgumentException("URL host is missing"))
+        }
+        if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) {
+            return Result.failure(IllegalArgumentException("Blocked private/local host: $host"))
+        }
+        // Check literal IPs synchronously without DNS when possible
+        if (isLiteralBlockedAddress(host)) {
+            return Result.failure(IllegalArgumentException("Blocked private/loopback IP: $host"))
+        }
+        return Result.success(uri)
+    }
+
+    fun isBlockedAddress(addr: InetAddress): Boolean {
+        if (addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress ||
+            addr.isSiteLocalAddress || addr.isMulticastAddress
+        ) {
+            return true
+        }
+        val bytes = addr.address
+        if (addr is Inet4Address && bytes.size == 4) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            if (b0 == 0 || b0 == 10 || b0 == 127) return true
+            if (b0 == 100 && b1 in 64..127) return true // CGNAT 100.64.0.0/10
+            if (b0 == 169 && b1 == 254) return true // link-local / metadata
+            if (b0 == 172 && b1 in 16..31) return true
+            if (b0 == 192 && b1 == 168) return true
+        }
+        if (addr is Inet6Address && bytes.size == 16) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            if (b0 and 0xFE == 0xFC) return true // ULA fc00::/7
+            if (b0 == 0xFE && (b1 and 0xC0) == 0x80) return true // fe80::/10
+        }
+        return false
+    }
+
+    private fun isLiteralBlockedAddress(host: String): Boolean {
+        val clean = host.removePrefix("[").removeSuffix("]")
+        val looksNumeric = clean.all { it.isDigit() || it == '.' } || clean.contains(':')
+        if (!looksNumeric) return false
+        val addr = runCatching { InetAddress.getByName(clean) }.getOrNull() ?: return true
+        return isBlockedAddress(addr)
+    }
+
+    fun validateResolvedHost(host: String): Result<Unit> {
+        val addrs = runCatching { InetAddress.getAllByName(host) }.getOrElse {
+            return Result.failure(IllegalArgumentException("Unable to resolve host: $host"))
+        }
+        if (addrs.any { isBlockedAddress(it) }) {
+            return Result.failure(IllegalArgumentException("Host resolves to a blocked private/local address"))
+        }
+        return Result.success(Unit)
+    }
+}

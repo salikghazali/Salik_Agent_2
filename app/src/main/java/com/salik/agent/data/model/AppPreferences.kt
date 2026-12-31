@@ -1,0 +1,159 @@
+package com.salik.agent.data.model
+
+enum class AppLanguage(val code: String) {
+    ENGLISH("en"),
+    URDU("ur"),
+    HINDI("hi");
+
+    val isRtl: Boolean get() = this == URDU
+
+    companion object {
+        fun fromCode(code: String?): AppLanguage =
+            entries.firstOrNull { it.code == code } ?: ENGLISH
+    }
+}
+
+enum class ThemeMode(val storageKey: String) {
+    SYSTEM("system"),
+    DARK("dark"),
+    LIGHT("light");
+
+    companion object {
+        fun fromKey(key: String?): ThemeMode =
+            entries.firstOrNull { it.storageKey == key } ?: LIGHT
+    }
+}
+
+enum class LiveIdleTimeout(val minutes: Int?) {
+    OFF(null),
+    TWO_MIN(2),
+    FIVE_MIN(5),
+    FIFTEEN_MIN(15);
+
+    companion object {
+        fun fromMinutes(raw: Int?): LiveIdleTimeout = when (raw) {
+            2 -> TWO_MIN
+            5 -> FIVE_MIN
+            15 -> FIFTEEN_MIN
+            else -> OFF
+        }
+    }
+}
+
+enum class KeyHealthStatus {
+    READY,
+    DISABLED,
+    CORRUPTED
+}
+
+enum class AssistantPersona(
+    val storageKey: String,
+    val labelEn: String,
+    val labelUr: String,
+    val styleInstruction: String
+) {
+    CALM_MENTOR(
+        "calm_mentor",
+        "Calm Mentor",
+        "پُرسکون رہنما",
+        "Adopt a calm, patient, structured mentoring tone."
+    ),
+    CONCISE_EXEC(
+        "concise_exec",
+        "Concise Executive",
+        "مختصر و دوٹوک",
+        "Be brief, direct, action-oriented, and avoid fluff."
+    ),
+    WARM_COMPANION(
+        "warm_companion",
+        "Warm Companion",
+        "خوش مزاج دوست",
+        "Be warm, empathetic, conversational, and encouraging."
+    ),
+    STRICT_ANALYST(
+        "strict_analyst",
+        "Strict Analyst",
+        "باریک بین تجزیہ کار",
+        "Think critically, check assumptions, highlight risks, and stay objective."
+    ),
+    URDU_POET(
+        "urdu_poet",
+        "Adabi / Poetic",
+        "ادبی و شاعرانہ",
+        "Use graceful, articulate phrasing with subtle literary warmth when appropriate."
+    );
+
+    companion object {
+        fun fromKey(key: String?): AssistantPersona =
+            entries.firstOrNull { it.storageKey == key } ?: CALM_MENTOR
+    }
+}
+
+data class UserPreferences(
+    val language: AppLanguage = AppLanguage.ENGLISH,
+    val themeMode: ThemeMode = ThemeMode.LIGHT,
+    val dynamicColor: Boolean = false,
+    val textModel: String = DEFAULT_TEXT_MODEL,
+    val liveModel: String = DEFAULT_LIVE_MODEL,
+    val liveIdleTimeout: LiveIdleTimeout = LiveIdleTimeout.FIVE_MIN,
+    val openAiEnabled: Boolean = false,
+    val openAiBaseUrl: String = "",
+    val openAiModel: String = "",
+    val assistantName: String = DEFAULT_ASSISTANT_NAME,
+    val persona: AssistantPersona = AssistantPersona.CALM_MENTOR
+) {
+    fun buildPersonaInstruction(): String {
+        val safeName = assistantName.trim().ifEmpty { DEFAULT_ASSISTANT_NAME }
+        return "Your name is $safeName. ${persona.styleInstruction}"
+    }
+
+    companion object {
+        const val DEFAULT_TEXT_MODEL = "gemini-2.5-flash"
+        const val DEFAULT_PRO_MODEL = "gemini-2.5-pro"
+        const val DEFAULT_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
+        const val DEFAULT_ASSISTANT_NAME = "Salik"
+
+        fun normalizeTextModel(raw: String?): String {
+            val cleaned = raw?.trim().orEmpty()
+            val isInvalid = cleaned.isEmpty() ||
+                cleaned.contains("3.6", ignoreCase = true) ||
+                cleaned.contains("3.8", ignoreCase = true) ||
+                cleaned.equals("gemini-live-1", ignoreCase = true)
+            return if (isInvalid) DEFAULT_TEXT_MODEL else cleaned
+        }
+
+        fun normalizeLiveModel(raw: String?): String {
+            val cleaned = raw?.trim().orEmpty()
+            val isInvalid = cleaned.isEmpty() ||
+                cleaned.contains("3.6", ignoreCase = true) ||
+                cleaned.contains("3.8", ignoreCase = true) ||
+                cleaned.equals("gemini-live-1", ignoreCase = true)
+            return if (isInvalid) DEFAULT_LIVE_MODEL else cleaned
+        }
+    }
+}
+
+/**
+ * UI-safe key metadata. Never carries the decrypted secret value.
+ */
+data class KeyEntrySummary(
+    val id: String,
+    val label: String,
+    val maskedPreview: String,
+    val enabled: Boolean,
+    val priorityOrder: Int,
+    val createdAtMs: Long,
+    val status: KeyHealthStatus
+)
+
+data class VaultSnapshot(
+    val geminiKeys: List<KeyEntrySummary> = emptyList(),
+    val hasOpenAiKey: Boolean = false,
+    val openAiMaskedPreview: String = "",
+    val openAiKeyCorrupted: Boolean = false,
+    val cipherLabel: String = "Android Keystore · AES-256-GCM",
+    val loadError: String? = null
+) {
+    val activeGeminiKeyCount: Int
+        get() = geminiKeys.count { it.enabled && it.status == KeyHealthStatus.READY }
+}

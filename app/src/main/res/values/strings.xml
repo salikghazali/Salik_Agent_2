@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">Salik Agent</string>
+    <string name="accessibility_service_description">Allows Salik Agent to read visible screen elements, perform taps/scrolls, and take screenshots only when you ask it to control your phone.</string>
+    <string name="live_notif_channel_name">Live Voice Session</string>
+    <string name="live_notif_title">Salik Live Voice Active</string>
+    <string name="live_notif_mute">Mute</string>
+    <string name="live_notif_unmute">Unmute</string>
+    <string name="live_notif_stop">Stop</string>
+    <string name="always_on_notif_channel">Background Agent Service</string>
+    <string name="always_on_notif_title">Salik Agent monitor active</string>
+    <string name="quick_tile_label">Salik Live</string>
+    <string name="what_i_can_do_title">What I Can Do</string>
+    <string name="what_i_can_do_all">All</string>
+    <string name="what_i_can_do_favorites">Favorites</string>
+    <string name="what_i_can_do_more">More</string>
+    <string name="what_i_can_do_less">Show less</string>
+    <string name="what_i_can_do_search_hint">Search templates…</string>
+    <string name="what_i_can_do_templates_count">%1$d templates</string>
+    <string name="mini_composer_new_chat">New chat</string>
+    <string name="mini_composer_voice_output">Voice output</string>
+    <string name="mini_composer_expand">Open full chat</string>
+    <string name="mini_composer_placeholder">Edit prompt or ask Salik Agent…</string>
+    <string name="mini_composer_ask_first_badge">Asks first if details are missing</string>
+    <string name="mini_composer_guided_badge">Guided setup · No screenshots</string>
+    <string name="ai_reference_disclaimer">AI-generated answers are for reference only.</string>
+</resources>

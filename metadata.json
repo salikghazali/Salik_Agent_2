@@ -1,0 +1,6 @@
+{
+  "name": "Salik Agent",
+  "description": "Personal bilingual Urdu-English AI agent with encrypted API key vault and calm Material 3 shell.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,88 @@
+package com.salik.agent.ui.live
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.salik.agent.data.local.KeyVaultRepository
+import com.salik.agent.data.local.SettingsRepository
+import com.salik.agent.data.model.LiveIdleTimeout
+import com.salik.agent.data.model.UserPreferences
+import com.salik.agent.service.live.AudioRouteMode
+import com.salik.agent.service.live.GeminiLiveClient
+import com.salik.agent.service.live.LiveUiState
+import com.salik.agent.service.live.LiveVoiceService
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+
+data class LiveScreenState(
+    val liveModel: String = UserPreferences.DEFAULT_LIVE_MODEL,
+    val idleTimeout: LiveIdleTimeout = LiveIdleTimeout.FIVE_MIN,
+    val hasActiveGeminiKey: Boolean = false,
+    val session: LiveUiState = LiveUiState()
+)
+
+class LiveViewModel(
+    private val appContext: Context,
+    private val liveClient: GeminiLiveClient,
+    settingsRepository: SettingsRepository,
+    keyVaultRepository: KeyVaultRepository
+) : ViewModel() {
+
+    val uiState: StateFlow<LiveScreenState> = combine(
+        settingsRepository.preferencesFlow,
+        keyVaultRepository.vaultFlow,
+        liveClient.uiState
+    ) { prefs, vault, session ->
+        LiveScreenState(
+            liveModel = prefs.liveModel,
+            idleTimeout = prefs.liveIdleTimeout,
+            hasActiveGeminiKey = vault.activeGeminiKeyCount > 0,
+            session = session
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = LiveScreenState()
+    )
+
+    fun startLive() {
+        LiveVoiceService.start(appContext)
+    }
+
+    fun stopLive() {
+        liveClient.stopSession()
+        LiveVoiceService.stop(appContext)
+    }
+
+    fun toggleMute() {
+        liveClient.toggleMute()
+    }
+
+    fun toggleScreenSharing() {
+        liveClient.toggleScreenSharing()
+    }
+
+    fun setAudioRoute(route: AudioRouteMode) {
+        liveClient.setAudioRoute(route)
+    }
+
+    class Factory(
+        private val appContext: Context,
+        private val liveClient: GeminiLiveClient,
+        private val settingsRepository: SettingsRepository,
+        private val keyVaultRepository: KeyVaultRepository
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return LiveViewModel(
+                appContext.applicationContext,
+                liveClient,
+                settingsRepository,
+                keyVaultRepository
+            ) as T
+        }
+    }
+}
