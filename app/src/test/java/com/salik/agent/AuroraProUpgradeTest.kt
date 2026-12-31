@@ -27,15 +27,19 @@ class AuroraProUpgradeTest {
     fun normalizeLiveModel_migratesLegacyInvalidModel() {
         assertEquals(
             UserPreferences.DEFAULT_LIVE_MODEL,
-            UserPreferences.normalizeLiveModel("gemini-live-1")
+            UserPreferences.normalizeLiveModel("gemini-2.5-flash-native-audio-preview-12-2025")
         )
         assertEquals(
             UserPreferences.DEFAULT_LIVE_MODEL,
             UserPreferences.normalizeLiveModel("")
         )
         assertEquals(
-            "gemini-2.5-flash-native-audio-preview-12-2025",
-            UserPreferences.normalizeLiveModel("gemini-2.5-flash-native-audio-preview-12-2025")
+            "gemini-live-1",
+            UserPreferences.normalizeLiveModel("gemini-live-1")
+        )
+        assertEquals(
+            "gemini-4-live",
+            UserPreferences.normalizeLiveModel("gemini-4-live")
         )
     }
 
@@ -44,7 +48,7 @@ class AuroraProUpgradeTest {
         val prefs = UserPreferences()
         assertEquals(ThemeMode.LIGHT, prefs.themeMode)
         assertEquals("gemini-3.5-flash-lite", prefs.textModel)
-        assertEquals("gemini-2.5-flash-native-audio-preview-12-2025", prefs.liveModel)
+        assertEquals("gemini-live-1", prefs.liveModel)
     }
 
     @Test

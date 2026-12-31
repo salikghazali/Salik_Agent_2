@@ -88,6 +88,18 @@ object LocalModelCatalog {
             summary = "On-device vision + text multimodal model for flagship 8GB+ RAM phones."
         ),
         LocalModelSpec(
+            id = "qwen2.5-0.5b-instruct",
+            modelKey = "${LOCAL_MODEL_PREFIX}qwen2.5-0.5b-instruct",
+            displayName = "Qwen 2.5 0.5B Instruct (Fast)",
+            family = "LiteRT / MediaPipe · Ultra-Light",
+            fileName = "Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv4096.task",
+            downloadUrl = "https://huggingface.co/litert-community/Qwen2.5-0.5B-Instruct/resolve/main/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv4096.task",
+            approxSizeMb = 480L,
+            minRamGb = 3,
+            isMediaPipeNative = true,
+            summary = "Fastest multilingual offline model for low-RAM devices (3GB+ RAM)."
+        ),
+        LocalModelSpec(
             id = "functiongemma-270m",
             modelKey = "${LOCAL_MODEL_PREFIX}functiongemma-270m",
             displayName = "FunctionGemma 270M",
@@ -148,6 +160,13 @@ object LocalModelCatalog {
         am.getMemoryInfo(memInfo)
         val gb = (memInfo.totalMem / (1024L * 1024L * 1024L)).toInt()
         return gb.coerceAtLeast(2)
+    }
+
+    fun availableRamMb(context: Context): Long {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return 2048L
+        val memInfo = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(memInfo)
+        return (memInfo.availMem / (1024L * 1024L)).coerceAtLeast(0L)
     }
 
     fun availableStorageMb(context: Context): Long {

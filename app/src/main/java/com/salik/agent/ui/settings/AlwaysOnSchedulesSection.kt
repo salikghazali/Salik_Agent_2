@@ -6,6 +6,7 @@ import android.provider.Settings
 import com.salik.agent.core.util.safeStartActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -32,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.salik.agent.SalikApp
@@ -101,32 +103,42 @@ fun AlwaysOnSchedulesSection() {
             if (health.lastError.isNotBlank()) {
                 Text("Last error: ${health.lastError}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Button(
                     onClick = { AlwaysOnAgentService.start(context) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("always_on_start_button")
-                ) { Text("Start") }
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("always_on_start_button")
+                ) { Text("Start", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 OutlinedButton(
                     onClick = { AlwaysOnAgentService.stop(context) },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("always_on_stop_button")
-                ) { Text("Stop") }
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("always_on_stop_button")
+                ) { Text("Stop", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 OutlinedButton(
                     onClick = {
                         context.safeStartActivity(
                             Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                         )
                     },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) { Text("Battery") }
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                ) { Text("Battery", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 OutlinedButton(
                     onClick = {
                         com.salik.agent.service.alwayson.SalikRecurringScheduler.schedule(context, 30L)
                         com.salik.agent.core.logging.EncryptedLogExporter.record("Settings", "Scheduled 30m recurring health check-in")
                     },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("recurring_checkin_start")
-                ) { Text("Auto Check-in (30m)") }
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("recurring_checkin_start")
+                ) { Text("Auto Check-in (30m)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                 OutlinedButton(
                     onClick = {
                         scope.launch {
@@ -140,8 +152,9 @@ fun AlwaysOnSchedulesSection() {
                             com.salik.agent.core.logging.EncryptedLogExporter.shareEncryptedExport(context, json)
                         }
                     },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("export_encrypted_logs_button")
-                ) { Text("Export Logs (AES)") }
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("export_encrypted_logs_button")
+                ) { Text("Export Logs (AES)", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
             }
 
             Row(

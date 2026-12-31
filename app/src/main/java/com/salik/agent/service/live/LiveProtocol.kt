@@ -34,6 +34,7 @@ data class LiveUiState(
     val reconnectCount: Int = 0,
     val sessionResumed: Boolean = false,
     val idleTimedOut: Boolean = false,
+    val activeVoiceName: String = "Puck",
     val statusError: String? = null
 )
 
@@ -68,16 +69,27 @@ object LiveSetupBuilder {
         systemInstruction: String,
         resumptionHandle: String?,
         toolsJson: JSONArray? = null,
+        voiceName: String = "Puck",
         compressionTriggerTokens: Int = 25_000,
         compressionTargetTokens: Int = 12_800
     ): JSONObject {
         val fullModel = if (modelId.startsWith("models/")) modelId else "models/$modelId"
+        val cleanVoice = voiceName.trim().ifEmpty { "Puck" }
+        val generationConfig = JSONObject()
+            .put("responseModalities", JSONArray().put("AUDIO"))
+            .put(
+                "speechConfig",
+                JSONObject().put(
+                    "voiceConfig",
+                    JSONObject().put(
+                        "prebuiltVoiceConfig",
+                        JSONObject().put("voiceName", cleanVoice)
+                    )
+                )
+            )
         val setup = JSONObject()
             .put("model", fullModel)
-            .put(
-                "generationConfig",
-                JSONObject().put("responseModalities", JSONArray().put("AUDIO"))
-            )
+            .put("generationConfig", generationConfig)
             .put(
                 "systemInstruction",
                 JSONObject().put(

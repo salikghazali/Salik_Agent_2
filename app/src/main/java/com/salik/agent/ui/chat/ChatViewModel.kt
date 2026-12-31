@@ -1,11 +1,20 @@
 package com.salik.agent.ui.chat
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Base64
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.salik.agent.core.agent.AgentModelGateway
+import com.salik.agent.core.agent.AutonomousPhoneTaskRunner
 import com.salik.agent.core.agent.DeviceContextProvider
+import com.salik.agent.core.agent.ParsedPhoneIntent
+import com.salik.agent.core.agent.PendingConfirmation
+import com.salik.agent.core.agent.PhoneIntentParser
 import com.salik.agent.core.agent.PolicyDecision
 import com.salik.agent.core.agent.PolicyEngine
 import com.salik.agent.core.agent.ToolExecutionContext
@@ -27,6 +36,7 @@ import com.salik.agent.service.ScreenSnapshotHolder
 import com.salik.agent.ui.components.RobotState
 import com.salik.agent.ui.components.SalikMoodController
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,13 +48,25 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 
 data class FailoverAlert(
     val fromKeyLabel: String,
     val statusCode: Int,
     val toTargetLabel: String
+)
+
+data class ChatAttachment(
+    val id: String,
+    val isImage: Boolean,
+    val displayName: String,
+    val mimeType: String,
+    val uriString: String? = null,
+    val base64Data: String? = null,
+    val extractedText: String? = null
 )
 
 data class ChatScreenState(
@@ -59,7 +81,9 @@ data class ChatScreenState(
     val isStreaming: Boolean = false,
     val failoverAlert: FailoverAlert? = null,
     val lastError: String? = null,
-    val isLoading: Boolean = true
+    val isLoading: Boolean = true,
+    val pendingConfirmation: PendingConfirmation? = null,
+    val pendingConfirmationGoal: String? = null
 ) {
     val hasCloudKey: Boolean
         get() {
@@ -85,7 +109,8 @@ class ChatViewModel(
     private val toolRegistry: ToolRegistry? = null,
     private val policyEngine: PolicyEngine? = null,
     private val modelGateway: AgentModelGateway? = null,
-    private val appContext: Context? = null
+    private val appContext: Context? = null,
+    private val autonomousRunner: AutonomousPhoneTaskRunner? = null
 ) : ViewModel() {
 
     private val activeConversationId = MutableStateFlow<String?>(null)
@@ -94,11 +119,15 @@ class ChatViewModel(
     private val isStreaming = MutableStateFlow(false)
     private val failoverAlert = MutableStateFlow<FailoverAlert?>(null)
     private val lastError = MutableStateFlow<String?>(null)
+    private val pendingConfirmation = MutableStateFlow<Pair<PendingConfirmation, String>?>(null)
 
     private var streamJob: Job? = null
 
     private val _composerText = MutableStateFlow("")
     val composerText: StateFlow<String> = _composerText.asStateFlow()
+
+    private val _attachments = MutableStateFlow<List<ChatAttachment>>(emptyList())
+    val attachments: StateFlow<List<ChatAttachment>> = _attachments.asStateFlow()
 
     private val conversationsFlow = combine(searchQuery, showArchived) { q, arch -> q to arch }
         .flatMapLatest { (q, arch) -> chatRepository.observeConversations(q, arch) }
@@ -116,10 +145,9 @@ class ChatViewModel(
         isStreaming,
         failoverAlert,
         lastError,
-        searchQuery,
-        showArchived
-    ) { streaming, failover, error, query, archived ->
-        TransientUi(streaming, failover, error, query, archived)
+        combine(searchQuery, showArchived, pendingConfirmation) { q, arch, conf -> Triple(q, arch, conf) }
+    ) { streaming, failover, error, extra ->
+        TransientUi(streaming, failover, error, extra.first, extra.second, extra.third)
     }
 
     private data class TransientUi(
@@ -127,7 +155,8 @@ class ChatViewModel(
         val failover: FailoverAlert?,
         val error: String?,
         val query: String,
-        val archived: Boolean
+        val archived: Boolean,
+        val pendingConfirm: Pair<PendingConfirmation, String>?
     )
 
     val uiState: StateFlow<ChatScreenState> = combine(
@@ -150,7 +179,9 @@ class ChatViewModel(
             isStreaming = transient.streaming,
             failoverAlert = transient.failover,
             lastError = transient.error,
-            isLoading = false
+            isLoading = false,
+            pendingConfirmation = transient.pendingConfirm?.first,
+            pendingConfirmationGoal = transient.pendingConfirm?.second
         )
     }.stateIn(
         scope = viewModelScope,
@@ -160,6 +191,111 @@ class ChatViewModel(
 
     fun updateComposerText(value: String) {
         _composerText.value = value
+    }
+
+    fun appendDictationText(transcript: String) {
+        val clean = transcript.trim()
+        if (clean.isEmpty()) return
+        val current = _composerText.value
+        _composerText.value = if (current.isBlank()) clean else "${current.trimEnd()} $clean"
+    }
+
+    fun attachImageFromUri(context: Context, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val name = queryDisplayName(context, uri) ?: "image.jpg"
+            val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+            val encoded = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    val bitmap = BitmapFactory.decodeStream(stream) ?: return@use null
+                    val maxDim = 1024
+                    val scaled = if (bitmap.width > maxDim || bitmap.height > maxDim) {
+                        val ratio = maxDim.toFloat() / maxOf(bitmap.width, bitmap.height)
+                        Bitmap.createScaledBitmap(
+                            bitmap,
+                            (bitmap.width * ratio).toInt().coerceAtLeast(1),
+                            (bitmap.height * ratio).toInt().coerceAtLeast(1),
+                            true
+                        )
+                    } else bitmap
+                    val out = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 78, out)
+                    if (scaled !== bitmap) scaled.recycle()
+                    bitmap.recycle()
+                    Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                }
+            }.getOrNull()
+            val attachment = ChatAttachment(
+                id = "img_${System.currentTimeMillis()}",
+                isImage = true,
+                displayName = name,
+                mimeType = if (mime.startsWith("image/")) mime else "image/jpeg",
+                uriString = uri.toString(),
+                base64Data = encoded
+            )
+            _attachments.value = (_attachments.value + attachment).takeLast(4)
+        }
+    }
+
+    fun attachCameraBitmap(bitmap: Bitmap) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            val attachment = ChatAttachment(
+                id = "cam_${System.currentTimeMillis()}",
+                isImage = true,
+                displayName = "camera_photo.jpg",
+                mimeType = "image/jpeg",
+                base64Data = b64
+            )
+            _attachments.value = (_attachments.value + attachment).takeLast(4)
+        }
+    }
+
+    fun attachDocumentFromUri(context: Context, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val name = queryDisplayName(context, uri) ?: "document"
+            val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+            val extracted = runCatching {
+                val isTextLike = mime.startsWith("text/") ||
+                    name.endsWith(".txt", ignoreCase = true) ||
+                    name.endsWith(".md", ignoreCase = true) ||
+                    name.endsWith(".csv", ignoreCase = true) ||
+                    name.endsWith(".json", ignoreCase = true) ||
+                    name.endsWith(".xml", ignoreCase = true)
+                if (isTextLike) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use {
+                        it.readText().take(4_000)
+                    }
+                } else {
+                    "Attached binary file ($mime): $name"
+                }
+            }.getOrNull()
+            val attachment = ChatAttachment(
+                id = "doc_${System.currentTimeMillis()}",
+                isImage = false,
+                displayName = name,
+                mimeType = mime,
+                uriString = uri.toString(),
+                extractedText = extracted
+            )
+            _attachments.value = (_attachments.value + attachment).takeLast(4)
+        }
+    }
+
+    fun removeAttachment(id: String) {
+        _attachments.value = _attachments.value.filterNot { it.id == id }
+    }
+
+    fun approvePendingPhoneAction() {
+        val pair = pendingConfirmation.value ?: return
+        pendingConfirmation.value = null
+        launchAutonomousTurn(pair.second, approvedForSend = true)
+    }
+
+    fun denyPendingPhoneAction() {
+        pendingConfirmation.value = null
+        autonomousRunner?.cancel()
     }
 
     fun updateSearchQuery(query: String) {
@@ -179,6 +315,8 @@ class ChatViewModel(
         activeConversationId.value = null
         failoverAlert.value = null
         lastError.value = null
+        pendingConfirmation.value = null
+        _attachments.value = emptyList()
         SalikMoodController.setState(RobotState.IDLE)
     }
 
@@ -217,6 +355,8 @@ class ChatViewModel(
     }
 
     fun stopStreaming() {
+        failoverRouter.cancelLocalGeneration()
+        autonomousRunner?.cancel()
         streamJob?.cancel()
         streamJob = null
         isStreaming.value = false
@@ -224,26 +364,159 @@ class ChatViewModel(
     }
 
     fun sendMessage() {
-        val text = _composerText.value.trim()
-        if (text.isEmpty() || isStreaming.value) return
+        val rawText = _composerText.value.trim()
+        val currentAttachments = _attachments.value
+        if ((rawText.isEmpty() && currentAttachments.isEmpty()) || isStreaming.value) return
         _composerText.value = ""
-        launchChatTurn(userPrompt = text, appendUserMessage = true)
+        _attachments.value = emptyList()
+
+        val displayPrompt = buildString {
+            if (currentAttachments.isNotEmpty()) {
+                append(currentAttachments.joinToString(" ") { if (it.isImage) "[Image: ${it.displayName}]" else "[File: ${it.displayName}]" })
+                if (rawText.isNotEmpty()) append("\n")
+            }
+            append(rawText)
+        }.trim()
+
+        val fileContextBlock = currentAttachments
+            .filter { !it.isImage && !it.extractedText.isNullOrBlank() }
+            .joinToString("\n\n") { "Attached file (${it.displayName}):\n${it.extractedText}" }
+        val firstImage = currentAttachments.firstOrNull { it.isImage && !it.base64Data.isNullOrBlank() }
+        val promptForModel = if (fileContextBlock.isNotBlank()) {
+            "$rawText\n\n$fileContextBlock".trim()
+        } else {
+            rawText.ifBlank { "Describe the attached image carefully." }
+        }
+
+        // Route multi-step WhatsApp / Open-and-Search commands straight through AutonomousPhoneTaskRunner
+        if (currentAttachments.isEmpty() && autonomousRunner != null) {
+            val parsed = PhoneIntentParser.parse(rawText)
+            if (parsed !is ParsedPhoneIntent.GenericMultiStep) {
+                launchAutonomousTurn(rawText, approvedForSend = false)
+                return
+            }
+        }
+
+        launchChatTurn(
+            userPrompt = displayPrompt,
+            modelPrompt = promptForModel,
+            imageBase64 = firstImage?.base64Data,
+            imageMimeType = firstImage?.mimeType,
+            appendUserMessage = true
+        )
     }
 
     fun sendDirectPrompt(prompt: String) {
         val text = prompt.trim()
         if (text.isEmpty() || isStreaming.value) return
         _composerText.value = ""
-        launchChatTurn(userPrompt = text, appendUserMessage = true)
+        if (autonomousRunner != null) {
+            val parsed = PhoneIntentParser.parse(text)
+            if (parsed !is ParsedPhoneIntent.GenericMultiStep) {
+                launchAutonomousTurn(text, approvedForSend = false)
+                return
+            }
+        }
+        launchChatTurn(userPrompt = text, modelPrompt = text, appendUserMessage = true)
     }
 
     fun retryLastTurn() {
         if (isStreaming.value) return
         val lastUser = uiState.value.messages.lastOrNull { it.role == MessageEntity.ROLE_USER } ?: return
-        launchChatTurn(userPrompt = lastUser.content, appendUserMessage = false)
+        launchChatTurn(userPrompt = lastUser.content, modelPrompt = lastUser.content, appendUserMessage = false)
     }
 
-    private fun launchChatTurn(userPrompt: String, appendUserMessage: Boolean) {
+    private fun launchAutonomousTurn(goal: String, approvedForSend: Boolean) {
+        val runner = autonomousRunner ?: return
+        failoverAlert.value = null
+        lastError.value = null
+        isStreaming.value = true
+        SalikMoodController.setState(RobotState.EXECUTING)
+
+        streamJob = viewModelScope.launch {
+            var conversationId = activeConversationId.value
+            var assistantMsgId = ""
+            val stepLines = mutableListOf<String>()
+            try {
+                if (conversationId == null) {
+                    val created = chatRepository.createConversation(goal)
+                    conversationId = created.id
+                    activeConversationId.value = created.id
+                }
+                if (!approvedForSend) {
+                    chatRepository.addUserMessage(conversationId, goal)
+                }
+                val streamingMsg = chatRepository.createStreamingModelMessage(
+                    conversationId = conversationId,
+                    modelUsed = "Phone Automation",
+                    providerLabel = "Salik Runner"
+                )
+                assistantMsgId = streamingMsg.id
+
+                val finalState = withContext(Dispatchers.IO) {
+                    runner.runGoal(goal, approvedForSend = approvedForSend) { step ->
+                        stepLines.add("${step.stepNumber}. [${step.status}] ${step.title} — ${step.detail}")
+                        val liveBody = stepLines.joinToString("\n")
+                        viewModelScope.launch {
+                            chatRepository.updateMessage(
+                                id = assistantMsgId,
+                                conversationId = conversationId,
+                                content = liveBody,
+                                status = MessageEntity.STATUS_STREAMING,
+                                modelUsed = "Phone Automation",
+                                providerLabel = "Salik Runner"
+                            )
+                        }
+                    }
+                }
+                val finalBody = buildString {
+                    if (stepLines.isNotEmpty()) {
+                        append(stepLines.joinToString("\n"))
+                        append("\n\n")
+                    }
+                    append("Result [${finalState.finalStatus}]: ${finalState.summary}")
+                }
+                chatRepository.updateMessage(
+                    id = assistantMsgId,
+                    conversationId = conversationId,
+                    content = finalBody,
+                    status = MessageEntity.STATUS_COMPLETE,
+                    modelUsed = "Phone Automation",
+                    providerLabel = "Salik Runner"
+                )
+                finalState.pendingConfirmation?.let { conf ->
+                    pendingConfirmation.value = conf to goal
+                }
+                SalikMoodController.setTemporaryState(
+                    if (finalState.finalStatus == com.salik.agent.core.agent.StepStatus.VERIFIED) RobotState.SUCCESS else RobotState.IDLE,
+                    RobotState.IDLE,
+                    durationMs = 2_000L
+                )
+            } catch (_: CancellationException) {
+                if (conversationId != null && assistantMsgId.isNotEmpty()) {
+                    chatRepository.updateMessage(
+                        id = assistantMsgId,
+                        conversationId = conversationId,
+                        content = stepLines.joinToString("\n").ifBlank { "Cancelled." },
+                        status = MessageEntity.STATUS_CANCELLED,
+                        modelUsed = "Phone Automation",
+                        providerLabel = "Salik Runner"
+                    )
+                }
+            } finally {
+                isStreaming.value = false
+                streamJob = null
+            }
+        }
+    }
+
+    private fun launchChatTurn(
+        userPrompt: String,
+        modelPrompt: String = userPrompt,
+        imageBase64: String? = null,
+        imageMimeType: String? = null,
+        appendUserMessage: Boolean
+    ) {
         failoverAlert.value = null
         lastError.value = null
         isStreaming.value = true
@@ -267,9 +540,19 @@ class ChatViewModel(
                     chatRepository.addUserMessage(conversationId, userPrompt)
                 }
 
-                val historyTurns = chatRepository.getMessagesOnce(conversationId)
+                val existingTurns = chatRepository.getMessagesOnce(conversationId)
                     .filter { it.role == MessageEntity.ROLE_USER || (it.role == MessageEntity.ROLE_MODEL && it.content.isNotBlank()) }
                     .map { ChatTurn(role = it.role, text = it.content) }
+                val historyTurns = if (existingTurns.isNotEmpty()) {
+                    existingTurns.dropLast(1) + ChatTurn(
+                        role = "user",
+                        text = modelPrompt,
+                        inlineImageBase64 = imageBase64,
+                        inlineImageMimeType = imageMimeType
+                    )
+                } else {
+                    listOf(ChatTurn(role = "user", text = modelPrompt, inlineImageBase64 = imageBase64, inlineImageMimeType = imageMimeType))
+                }
 
                 val streamingMsg = chatRepository.createStreamingModelMessage(
                     conversationId = conversationId,
@@ -278,7 +561,7 @@ class ChatViewModel(
                 )
                 assistantMsgId = streamingMsg.id
 
-                val resolvedMode = resolveEffectiveMode(userPrompt, currentState.preferences.intelligenceMode)
+                val resolvedMode = resolveEffectiveMode(modelPrompt, currentState.preferences.intelligenceMode)
                 val modeInstruction = when (resolvedMode) {
                     AgentIntelligenceMode.FAST -> "Mode: FAST. Give a concise, direct, low-latency answer."
                     AgentIntelligenceMode.THINKING -> "Mode: THINKING. Plan step by step, verify assumptions, and double-check calculations or tool results before answering."
@@ -292,8 +575,8 @@ class ChatViewModel(
                     extraInstruction = "$modeInstruction\n$DEFAULT_SYSTEM_INSTRUCTION"
                 )
 
-                // Use real Gemini Function Calling loop whenever a cloud Gemini key & ToolRegistry are active!
-                val canUseToolLoop = toolRegistry != null &&
+                val canUseToolLoop = imageBase64.isNullOrBlank() &&
+                    toolRegistry != null &&
                     policyEngine != null &&
                     modelGateway != null &&
                     currentState.vault.activeGeminiKeyCount > 0 &&
@@ -322,7 +605,6 @@ class ChatViewModel(
                     }
                 }
 
-                // Fallback: SSE streaming chat (OpenAI-compatible / local offline model / direct fallback)
                 var lastPersistMs = 0L
                 failoverRouter.streamChat(
                     systemInstruction = systemInstruction,
@@ -410,13 +692,6 @@ class ChatViewModel(
         }
     }
 
-    /**
-     * Runs up to [MAX_TOOL_ROUNDS] real Gemini function-calling steps so live device
-     * questions ("Current time", "Device status", "Turn on flashlight", etc.) execute
-     * real Android tools and return grounded answers.
-     * Returns null if the model gateway fails with a failover-eligible error so the
-     * caller can gracefully fall back to [failoverRouter.streamChat].
-     */
     private suspend fun runGeminiToolLoop(
         systemInstruction: String,
         historyTurns: List<ChatTurn>,
@@ -459,7 +734,6 @@ class ChatViewModel(
                 }
             }
 
-            // Append model functionCall turn
             val modelParts = JSONArray()
             if (response.text.isNotBlank()) {
                 modelParts.put(JSONObject().put("text", response.text))
@@ -474,7 +748,6 @@ class ChatViewModel(
             }
             transcript.put(JSONObject().put("role", "model").put("parts", modelParts))
 
-            // Execute each requested tool through PolicyEngine
             SalikMoodController.setState(RobotState.EXECUTING)
             val snap = ScreenSnapshotHolder.latestSnapshot
             val execCtx = ToolExecutionContext(
@@ -514,7 +787,7 @@ class ChatViewModel(
                             JSONObject()
                                 .put("success", false)
                                 .put("needs_approval", true)
-                                .put("message", "Owner approval required for ${decision.targetSummary}: ${decision.exactContent}. Please ask the user before proceeding or run this from the Tasks screen.")
+                                .put("message", "Owner approval required for ${decision.targetSummary}: ${decision.exactContent}.")
                         }
                         is PolicyDecision.BlockSensitive -> {
                             JSONObject()
@@ -537,6 +810,12 @@ class ChatViewModel(
         }
         return "Completed tools: ${executedTools.joinToString(", ")}."
     }
+
+    private fun queryDisplayName(context: Context, uri: Uri): String? = runCatching {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull()
 
     override fun onCleared() {
         stopStreaming()
@@ -588,7 +867,8 @@ class ChatViewModel(
         private val toolRegistry: ToolRegistry? = null,
         private val policyEngine: PolicyEngine? = null,
         private val modelGateway: AgentModelGateway? = null,
-        private val appContext: Context? = null
+        private val appContext: Context? = null,
+        private val autonomousRunner: AutonomousPhoneTaskRunner? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -600,7 +880,8 @@ class ChatViewModel(
                 toolRegistry = toolRegistry,
                 policyEngine = policyEngine,
                 modelGateway = modelGateway,
-                appContext = appContext
+                appContext = appContext,
+                autonomousRunner = autonomousRunner
             ) as T
         }
     }

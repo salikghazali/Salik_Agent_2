@@ -148,10 +148,24 @@ class GeminiApiClient(
         val contents = JSONArray()
         history.forEach { turn ->
             val role = if (turn.role == "model") "model" else "user"
+            val parts = JSONArray()
+            if (!turn.inlineImageBase64.isNullOrBlank()) {
+                parts.put(
+                    JSONObject().put(
+                        "inlineData",
+                        JSONObject()
+                            .put("mimeType", turn.inlineImageMimeType ?: "image/jpeg")
+                            .put("data", turn.inlineImageBase64)
+                    )
+                )
+            }
+            if (turn.text.isNotEmpty() || parts.length() == 0) {
+                parts.put(JSONObject().put("text", turn.text))
+            }
             contents.put(
                 JSONObject()
                     .put("role", role)
-                    .put("parts", JSONArray().put(JSONObject().put("text", turn.text)))
+                    .put("parts", parts)
             )
         }
         root.put("contents", contents)

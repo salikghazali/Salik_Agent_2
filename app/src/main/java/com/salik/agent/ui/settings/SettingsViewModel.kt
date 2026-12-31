@@ -123,6 +123,14 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setLiveIdleTimeout(timeout) }
     }
 
+    fun setLiveVoiceName(voiceName: String) {
+        viewModelScope.launch { settingsRepository.setLiveVoiceName(voiceName) }
+    }
+
+    fun setDefaultAudioRoute(route: String) {
+        viewModelScope.launch { settingsRepository.setDefaultAudioRoute(route) }
+    }
+
     fun addGeminiKey(label: String, rawApiKey: String) {
         viewModelScope.launch {
             val result = keyVaultRepository.addGeminiKey(label, rawApiKey)

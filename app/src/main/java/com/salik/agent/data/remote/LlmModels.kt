@@ -2,7 +2,9 @@ package com.salik.agent.data.remote
 
 data class ChatTurn(
     val role: String, // "user" or "model"
-    val text: String
+    val text: String,
+    val inlineImageBase64: String? = null,
+    val inlineImageMimeType: String? = null
 )
 
 data class RemoteModelInfo(

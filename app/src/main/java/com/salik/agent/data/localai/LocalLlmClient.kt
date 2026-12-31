@@ -4,11 +4,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.os.Process
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession
 import com.salik.agent.data.remote.ChatTurn
 import com.salik.agent.data.remote.LlmStreamEvent
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -19,22 +20,118 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Real on-device offline LLM engine powered by Google MediaPipe GenAI (`LlmInference`)
- * with automatic GPU -> CPU fallback, plus instant zero-latency offline device utilities
- * (battery, time/date, RAM, free storage, safe math).
+ * Pure parser for DeepSeek-R1 `<think>...</think>` blocks and ChatML stop markers.
+ * Guarantees we never discard partial reasoning output when `</think>` is missing.
+ */
+object ThinkTagParser {
+    private val STOP_MARKERS = listOf("<|im_end|>", "<|endoftext|>", "<|end|>")
+
+    fun stripStopTokens(text: String): String {
+        var out = text
+        for (marker in STOP_MARKERS) {
+            out = out.replace(marker, "")
+        }
+        return out
+    }
+
+    /**
+     * Extracts user-facing text from raw DeepSeek/Qwen output:
+     * - If complete `<think>...</think>answer` is present, returns `answer` (or a concise note if empty).
+     * - If `<think>` opened but never closed (truncated by token budget), returns a clean summary
+     *   of the reasoning so the user never sees a blank "no output" error.
+     */
+    fun extractReply(rawOutput: String): String {
+        val cleaned = stripStopTokens(rawOutput).trim()
+        if (cleaned.isEmpty()) return ""
+        val openIdx = cleaned.indexOf("<think>")
+        if (openIdx < 0) return cleaned
+        val closeIdx = cleaned.indexOf("</think>", startIndex = openIdx + 7)
+        if (closeIdx >= 0) {
+            val before = cleaned.substring(0, openIdx).trim()
+            val after = cleaned.substring(closeIdx + 8).trim()
+            val reasoning = cleaned.substring(openIdx + 7, closeIdx).trim()
+            return when {
+                after.isNotEmpty() -> listOf(before, after).filter { it.isNotEmpty() }.joinToString("\n\n")
+                before.isNotEmpty() -> before
+                reasoning.isNotEmpty() -> "Summary: ${reasoning.take(500)}"
+                else -> ""
+            }
+        }
+        // Unclosed <think>: preserve visible reasoning instead of returning blank!
+        val before = cleaned.substring(0, openIdx).trim()
+        val partialReasoning = cleaned.substring(openIdx + 7).trim()
+        val trimmedSummary = partialReasoning.take(600)
+        return when {
+            before.isNotEmpty() && trimmedSummary.isNotEmpty() -> "$before\n\n(Reasoning preview): $trimmedSummary"
+            trimmedSummary.isNotEmpty() -> "Thinking (partial — try a shorter prompt or Qwen 2.5 0.5B):\n$trimmedSummary"
+            else -> before
+        }
+    }
+
+    fun buildChatMlPrompt(
+        history: List<ChatTurn>,
+        systemPrompt: String = DEFAULT_SYSTEM_PROMPT
+    ): String {
+        val sb = StringBuilder()
+        sb.append("<|im_start|>system\n").append(systemPrompt.trim()).append("<|im_end|>\n")
+        history.takeLast(6).forEach { turn ->
+            val role = if (turn.role == "model") "assistant" else "user"
+            sb.append("<|im_start|>").append(role).append('\n')
+                .append(turn.text.trim())
+                .append("<|im_end|>\n")
+        }
+        sb.append("<|im_start|>assistant\n")
+        return sb.toString()
+    }
+
+    fun recommendedThreadCount(availableCores: Int = Runtime.getRuntime().availableProcessors()): Int =
+        (availableCores / 2).coerceIn(2, 4)
+
+    fun recommendedMaxTokens(availableRamMb: Long): Int = when {
+        availableRamMb >= 2_500L -> 2048
+        availableRamMb >= 1_400L -> 1536
+        else -> 1024
+    }
+
+    const val DEFAULT_SYSTEM_PROMPT =
+        "You are Salik, a helpful concise AI assistant fluent in English, Urdu, Roman Urdu, and Hindi."
+}
+
+/**
+ * Real on-device offline LLM engine powered by Google MediaPipe GenAI (`LlmInference`).
+ * All native loading, JNI calls, tokenization, and streaming run on a dedicated
+ * single background thread at `Process.THREAD_PRIORITY_BACKGROUND` so the UI never freezes.
  */
 class LocalLlmClient(
     private val context: Context?,
     private val modelDownloader: LocalModelDownloader? = null
 ) {
+    private val inferenceExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread({
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) }
+            runnable.run()
+        }, "salik-local-llm").apply { isDaemon = true }
+    }
+    private val inferenceDispatcher = inferenceExecutor.asCoroutineDispatcher()
+
     @Volatile
     private var loadedModelPath: String? = null
     @Volatile
     private var llmInference: LlmInference? = null
     @Volatile
     private var activeBackendLabel: String = "CPU"
+    private val activeSessionRef = AtomicReference<LlmInferenceSession?>(null)
+
+    fun cancelCurrentGeneration() {
+        val active = activeSessionRef.get() ?: return
+        inferenceExecutor.execute {
+            runCatching { active.cancelGenerateResponseAsync() }
+        }
+    }
 
     fun streamOfflineReply(
         history: List<ChatTurn>,
@@ -46,7 +143,7 @@ class LocalLlmClient(
             ?: LocalModelCatalog.findByModelKey(selectedModelKey)?.displayName
             ?: "Local Offline"
 
-        // 1. Instant local utility queries (zero latency even before loading a 1GB model)
+        // 1. Instant zero-latency device utilities
         val quickLocal = tryQuickOfflineUtility(lastUserText)
         if (quickLocal != null) {
             return flow {
@@ -55,9 +152,9 @@ class LocalLlmClient(
             }
         }
 
-        // 2. Real MediaPipe GenAI native on-device inference for downloaded .task / .litertlm weights
+        // 2. Real MediaPipe GenAI native on-device inference on background executor
         if (context != null && modelFile != null && modelFile.exists() && isMediaPipeCompatible(modelFile)) {
-            val prompt = buildChatPrompt(history)
+            val prompt = ThinkTagParser.buildChatMlPrompt(history)
             return streamWithMediaPipe(context, modelFile, modelLabel, prompt)
         }
 
@@ -75,12 +172,34 @@ class LocalLlmClient(
         modelLabel: String,
         prompt: String
     ): Flow<LlmStreamEvent> = callbackFlow {
+        val availRamMb = LocalModelCatalog.availableRamMb(appContext)
+        val minRequiredMb = when {
+            modelFile.length() > 1_200L * 1024L * 1024L -> 1_300L
+            modelFile.length() > 450L * 1024L * 1024L -> 800L
+            else -> 500L
+        }
+        if (availRamMb in 1 until minRequiredMb && loadedModelPath != modelFile.absolutePath) {
+            trySend(
+                LlmStreamEvent.Delta(
+                    text = "Low available RAM (${availRamMb} MB free; ~${minRequiredMb} MB recommended for ${modelFile.name}). Close background apps, switch to Qwen 2.5 0.5B Instruct, or use a free cloud model in Settings.",
+                    model = modelLabel,
+                    providerLabel = PROVIDER_LABEL
+                )
+            )
+            trySend(LlmStreamEvent.Completed(modelLabel, PROVIDER_LABEL))
+            close()
+            return@callbackFlow
+        }
+
+        val maxTokens = ThinkTagParser.recommendedMaxTokens(availRamMb)
         val engine = try {
-            withContext(Dispatchers.IO) { ensureEngineLoaded(appContext, modelFile.absolutePath) }
+            withContext(inferenceDispatcher) {
+                ensureEngineLoaded(appContext, modelFile.absolutePath, maxTokens)
+            }
         } catch (err: Throwable) {
             trySend(
                 LlmStreamEvent.Delta(
-                    text = "Local engine failed to load ${modelFile.name}: ${err.message ?: "incompatible file or low memory"}. Try Gemma 3 1B IT (.task) or switch to a cloud provider in Services.",
+                    text = "Local engine failed to load ${modelFile.name}: ${err.message ?: "incompatible file or low memory"}. Try Qwen 2.5 0.5B / Gemma 3 1B IT (.task) or switch to a cloud provider in Services.",
                     model = modelLabel,
                     providerLabel = PROVIDER_LABEL
                 )
@@ -91,15 +210,17 @@ class LocalLlmClient(
         }
 
         val session = try {
-            val opts = LlmInferenceSession.LlmInferenceSessionOptions.builder()
-                .setTopK(40)
-                .setTemperature(0.7f)
-                .build()
-            LlmInferenceSession.createFromOptions(engine, opts)
+            withContext(inferenceDispatcher) {
+                val opts = LlmInferenceSession.LlmInferenceSessionOptions.builder()
+                    .setTopK(40)
+                    .setTemperature(0.7f)
+                    .build()
+                LlmInferenceSession.createFromOptions(engine, opts)
+            }
         } catch (err: Throwable) {
             trySend(
                 LlmStreamEvent.Delta(
-                    text = "Unable to start offline session (${err.message}). Restart the app or pick a smaller model.",
+                    text = "Unable to start offline session (${err.message}). Close other apps or pick a smaller model.",
                     model = modelLabel,
                     providerLabel = PROVIDER_LABEL
                 )
@@ -109,27 +230,39 @@ class LocalLlmClient(
             return@callbackFlow
         }
 
-        val providerTag = "On-Device · $activeBackendLabel"
-        var producedAny = false
+        activeSessionRef.set(session)
+        val threadCap = ThinkTagParser.recommendedThreadCount()
+        val providerTag = "On-Device · $activeBackendLabel · ${threadCap}T"
+        val rawBuffer = StringBuilder()
+        var lastEmitted = ""
         try {
-            session.addQueryChunk(prompt)
-            session.generateResponseAsync { partialResult, done ->
-                if (!partialResult.isNullOrEmpty()) {
-                    producedAny = true
-                    trySend(LlmStreamEvent.Delta(partialResult, modelLabel, providerTag))
-                }
-                if (done) {
-                    if (!producedAny) {
-                        trySend(
-                            LlmStreamEvent.Delta(
-                                "Local model finished with no output. Try rephrasing your prompt.",
-                                modelLabel,
-                                providerTag
-                            )
-                        )
+            withContext(inferenceDispatcher) {
+                session.addQueryChunk(prompt)
+                session.generateResponseAsync { partialResult, done ->
+                    if (!partialResult.isNullOrEmpty()) {
+                        rawBuffer.append(partialResult)
+                        val cleaned = ThinkTagParser.stripStopTokens(partialResult)
+                        if (cleaned.isNotEmpty() && !rawBuffer.toString().startsWith("<think>")) {
+                            lastEmitted += cleaned
+                            trySend(LlmStreamEvent.Delta(cleaned, modelLabel, providerTag))
+                        }
                     }
-                    trySend(LlmStreamEvent.Completed(modelLabel, providerTag))
-                    close()
+                    if (done) {
+                        val finalExtracted = ThinkTagParser.extractReply(rawBuffer.toString())
+                        if (lastEmitted.isBlank()) {
+                            val output = finalExtracted.ifBlank {
+                                "Model completed without visible text (raw tokens exhausted). Try a shorter question or switch to Qwen 2.5 0.5B Instruct."
+                            }
+                            trySend(LlmStreamEvent.Delta(output, modelLabel, providerTag))
+                        } else if (finalExtracted.length > lastEmitted.length) {
+                            val suffix = finalExtracted.removePrefix(lastEmitted)
+                            if (suffix.isNotEmpty()) {
+                                trySend(LlmStreamEvent.Delta(suffix, modelLabel, providerTag))
+                            }
+                        }
+                        trySend(LlmStreamEvent.Completed(modelLabel, providerTag))
+                        close()
+                    }
                 }
             }
         } catch (err: Throwable) {
@@ -145,13 +278,20 @@ class LocalLlmClient(
         }
 
         awaitClose {
-            runCatching { session.cancelGenerateResponseAsync() }
-            runCatching { session.close() }
+            activeSessionRef.compareAndSet(session, null)
+            inferenceExecutor.execute {
+                runCatching { session.cancelGenerateResponseAsync() }
+                runCatching { session.close() }
+            }
         }
-    }.flowOn(Dispatchers.IO)
+    }.flowOn(inferenceDispatcher)
 
     @Synchronized
-    private fun ensureEngineLoaded(appContext: Context, modelPath: String): LlmInference {
+    private fun ensureEngineLoaded(
+        appContext: Context,
+        modelPath: String,
+        maxTokens: Int
+    ): LlmInference {
         val current = llmInference
         if (current != null && loadedModelPath == modelPath) return current
 
@@ -159,11 +299,10 @@ class LocalLlmClient(
         llmInference = null
         loadedModelPath = null
 
-        // Prefer GPU first; automatically fall back to CPU cleanly if GPU/OpenCL fails
         val created = try {
             val gpuOpts = LlmInference.LlmInferenceOptions.builder()
                 .setModelPath(modelPath)
-                .setMaxTokens(1024)
+                .setMaxTokens(maxTokens)
                 .setPreferredBackend(LlmInference.Backend.GPU)
                 .build()
             activeBackendLabel = "GPU"
@@ -171,7 +310,7 @@ class LocalLlmClient(
         } catch (_: Throwable) {
             val cpuOpts = LlmInference.LlmInferenceOptions.builder()
                 .setModelPath(modelPath)
-                .setMaxTokens(1024)
+                .setMaxTokens(maxTokens)
                 .setPreferredBackend(LlmInference.Backend.CPU)
                 .build()
             activeBackendLabel = "CPU"
@@ -200,20 +339,12 @@ class LocalLlmClient(
         val custom = File(dir, cleanId)
         if (custom.exists() && custom.length() > 1024L) return custom
 
-        // Fall back to any downloaded MediaPipe-compatible model on disk
         return dir.listFiles().orEmpty()
             .firstOrNull { it.isFile && it.length() > 1024L && isMediaPipeCompatible(it) }
     }
 
-    private fun buildChatPrompt(history: List<ChatTurn>): String {
-        val sb = StringBuilder()
-        history.takeLast(6).forEach { turn ->
-            val role = if (turn.role == "model") "Assistant" else "User"
-            sb.append(role).append(": ").append(turn.text.trim()).append('\n')
-        }
-        sb.append("Assistant:")
-        return sb.toString()
-    }
+    internal fun buildChatPrompt(history: List<ChatTurn>): String =
+        ThinkTagParser.buildChatMlPrompt(history)
 
     internal fun buildOfflineReply(rawPrompt: String, selectedModelKey: String): String {
         return tryQuickOfflineUtility(rawPrompt)
@@ -269,22 +400,25 @@ class LocalLlmClient(
         val modelName = LocalModelCatalog.findByModelKey(selectedModelKey)?.displayName ?: selectedModelKey
         if (existingFile != null && existingFile.name.endsWith(".gguf", ignoreCase = true)) {
             return when {
-                isUrdu -> "فائل **${existingFile.name}** GGUF فارمیٹ میں ہے۔ حقیقی آف لائن ٹوکن جنریشن کے لیے MediaPipe **Gemma 3 1B (.task)** یا **DeepSeek-R1-Distill (.task)** ڈاؤن لوڈ کریں۔"
-                isHindi -> "फ़ाइल **${existingFile.name}** GGUF फ़ॉर्मेट में है। वास्तविक ऑफ़लाइन उत्तर के लिए MediaPipe **Gemma 3 1B (.task)** या **DeepSeek-R1-Distill (.task)** डाउनलोड करें।"
-                else -> "Downloaded file **${existingFile.name}** is `.gguf`. For native MediaPipe on-device inference right now, download a `.task` or `.litertlm` model (**DeepSeek-R1 Distill Qwen 1.5B**, **Qwen 2.5 1.5B**, or **Gemma 3 1B IT**)."
+                isUrdu -> "فائل **${existingFile.name}** GGUF فارمیٹ میں ہے۔ حقیقی آف لائن ٹوکن جنریشن کے لیے MediaPipe **Qwen 2.5 0.5B (.task)**، **Gemma 3 1B (.task)** یا **DeepSeek-R1-Distill (.task)** ڈاؤن لوڈ کریں۔"
+                isHindi -> "फ़ाइल **${existingFile.name}** GGUF फ़ॉर्मेट में है। वास्तविक ऑफ़लाइन उत्तर के लिए MediaPipe **Qwen 2.5 0.5B (.task)**, **Gemma 3 1B (.task)** या **DeepSeek-R1-Distill (.task)** डाउनलोड करें।"
+                else -> "Downloaded file **${existingFile.name}** is `.gguf`. For native MediaPipe on-device inference right now, download a `.task` or `.litertlm` model (**Qwen 2.5 0.5B Fast**, **Gemma 3 1B IT**, or **DeepSeek-R1 Distill Qwen 1.5B**)."
             }
         }
         return when {
-            isUrdu -> "آف لائن ماڈل **$modelName** ابھی ڈاؤن لوڈ نہیں ہوا۔ سیٹنگز → **Services / Offline Models** سے `.task` یا `.litertlm` ماڈل ڈاؤن لوڈ کریں یا فری **Gemini 3.5 Flash Lite / DeepSeek / Groq** API کی شامل کریں۔"
-            isHindi -> "ऑफ़लाइन मॉडल **$modelName** अभी डाउनलोड नहीं है। Settings → **Services / Offline Models** से `.task` या `.litertlm` मॉडल डाउनलोड करें या फ़्री **Gemini 3.5 Flash Lite / DeepSeek / Groq** कुंजी जोड़ें।"
-            else -> "Offline model **$modelName** is not downloaded yet. Open **Settings → Services / Offline Models** to download **DeepSeek-R1 Distill Qwen 1.5B**, **Qwen 2.5 1.5B**, or **Gemma 3 1B IT** for real on-device AI, or add a free **Gemini 3.5 Flash Lite / DeepSeek / Groq** key."
+            isUrdu -> "آف لائن ماڈل **$modelName** ابھی ڈاؤن لوڈ نہیں ہوا۔ سیٹنگز → **AI Models & API Keys** سے `.task` ماڈل ڈاؤن لوڈ کریں یا فری **Gemini 3.5 Flash Lite / Groq** API کی شامل کریں۔"
+            isHindi -> "ऑफ़लाइन मॉडल **$modelName** अभी डाउनलोड नहीं है। Settings → **AI Models & API Keys** से `.task` मॉडल डाउनलोड करें या फ़्री **Gemini 3.5 Flash Lite / Groq** कुंजी जोड़ें।"
+            else -> "Offline model **$modelName** is not downloaded yet. Open **Settings → AI Models & API Keys** to download **Qwen 2.5 0.5B Fast**, **Gemma 3 1B IT**, or **DeepSeek-R1 Distill Qwen 1.5B** for real on-device AI, or add a free **Gemini 3.5 Flash Lite / Groq** key."
         }
     }
 
     fun release() {
-        runCatching { llmInference?.close() }
-        llmInference = null
-        loadedModelPath = null
+        cancelCurrentGeneration()
+        inferenceExecutor.execute {
+            runCatching { llmInference?.close() }
+            llmInference = null
+            loadedModelPath = null
+        }
     }
 
     private fun readBatteryPct(): Int = runCatching {

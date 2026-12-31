@@ -119,6 +119,34 @@ enum class AssistantPersona(
     }
 }
 
+enum class GeminiLiveVoice(
+    val voiceName: String,
+    val isMale: Boolean,
+    val description: String
+) {
+    // Male voices
+    PUCK("Puck", true, "Upbeat, lively and friendly"),
+    CHARON("Charon", true, "Informative, calm and deep"),
+    FENRIR("Fenrir", true, "Confident, energetic and bold"),
+    ORUS("Orus", true, "Steady, clear and composed"),
+
+    // Female voices
+    KORE("Kore", false, "Firm, clear and articulate"),
+    AOEDE("Aoede", false, "Warm, expressive and natural"),
+    LEDA("Leda", false, "Gentle, youthful and bright"),
+    ZEPHYR("Zephyr", false, "Soft, airy and soothing");
+
+    val genderLabel: String get() = if (isMale) "Male" else "Female"
+
+    companion object {
+        val maleVoices: List<GeminiLiveVoice> = entries.filter { it.isMale }
+        val femaleVoices: List<GeminiLiveVoice> = entries.filter { !it.isMale }
+
+        fun fromName(raw: String?): GeminiLiveVoice =
+            entries.firstOrNull { it.voiceName.equals(raw?.trim(), ignoreCase = true) } ?: PUCK
+    }
+}
+
 data class UserPreferences(
     val language: AppLanguage = AppLanguage.ENGLISH,
     val themeMode: ThemeMode = ThemeMode.LIGHT,
@@ -126,6 +154,8 @@ data class UserPreferences(
     val dynamicColor: Boolean = false,
     val textModel: String = DEFAULT_TEXT_MODEL,
     val liveModel: String = DEFAULT_LIVE_MODEL,
+    val liveVoiceName: String = DEFAULT_LIVE_VOICE,
+    val defaultAudioRoute: String = "SPEAKER",
     val liveIdleTimeout: LiveIdleTimeout = LiveIdleTimeout.FIVE_MIN,
     val openAiEnabled: Boolean = false,
     val openAiBaseUrl: String = "",
@@ -142,7 +172,9 @@ data class UserPreferences(
     companion object {
         const val DEFAULT_TEXT_MODEL = "gemini-3.5-flash-lite"
         const val DEFAULT_PRO_MODEL = "gemini-2.5-pro"
-        const val DEFAULT_LIVE_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
+        const val DEFAULT_LIVE_MODEL = "gemini-live-1"
+        const val FALLBACK_LIVE_MODEL = "gemini-4-live"
+        const val DEFAULT_LIVE_VOICE = "Puck"
         const val DEFAULT_ASSISTANT_NAME = "Salik"
 
         fun normalizeTextModel(raw: String?): String {
@@ -152,17 +184,26 @@ data class UserPreferences(
                 cleaned.equals("models/gemini-2.5-flash", ignoreCase = true) ||
                 cleaned.contains("3.6", ignoreCase = true) ||
                 cleaned.contains("3.8", ignoreCase = true) ||
-                cleaned.equals("gemini-live-1", ignoreCase = true)
+                cleaned.equals("gemini-live-1", ignoreCase = true) ||
+                cleaned.equals("gemini-4-live", ignoreCase = true)
             return if (isInvalid) DEFAULT_TEXT_MODEL else cleaned.removePrefix("models/")
         }
 
         fun normalizeLiveModel(raw: String?): String {
-            val cleaned = raw?.trim().orEmpty()
+            val cleaned = raw?.trim().orEmpty().removePrefix("models/")
             val isInvalid = cleaned.isEmpty() ||
                 cleaned.contains("3.6", ignoreCase = true) ||
                 cleaned.contains("3.8", ignoreCase = true) ||
-                cleaned.equals("gemini-live-1", ignoreCase = true)
-            return if (isInvalid) DEFAULT_LIVE_MODEL else cleaned.removePrefix("models/")
+                cleaned.equals("gemini-2.5-flash-native-audio-preview-12-2025", ignoreCase = true)
+            return if (isInvalid) DEFAULT_LIVE_MODEL else cleaned
+        }
+
+        fun normalizeVoiceName(raw: String?): String = GeminiLiveVoice.fromName(raw).voiceName
+
+        fun normalizeAudioRoute(raw: String?): String = when (raw?.trim()?.uppercase()) {
+            "BLUETOOTH" -> "BLUETOOTH"
+            "EARPIECE" -> "EARPIECE"
+            else -> "SPEAKER"
         }
     }
 }

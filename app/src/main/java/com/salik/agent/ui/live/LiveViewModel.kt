@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.salik.agent.data.local.KeyVaultRepository
 import com.salik.agent.data.local.SettingsRepository
+import com.salik.agent.data.model.AppLanguage
 import com.salik.agent.data.model.LiveIdleTimeout
 import com.salik.agent.data.model.UserPreferences
 import com.salik.agent.service.live.AudioRouteMode
@@ -16,10 +17,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 data class LiveScreenState(
     val liveModel: String = UserPreferences.DEFAULT_LIVE_MODEL,
+    val liveVoiceName: String = UserPreferences.DEFAULT_LIVE_VOICE,
+    val defaultAudioRoute: AudioRouteMode = AudioRouteMode.SPEAKER,
     val idleTimeout: LiveIdleTimeout = LiveIdleTimeout.FIVE_MIN,
+    val language: AppLanguage = AppLanguage.ENGLISH,
     val hasActiveGeminiKey: Boolean = false,
     val session: LiveUiState = LiveUiState()
 )
@@ -27,7 +32,7 @@ data class LiveScreenState(
 class LiveViewModel(
     private val appContext: Context,
     private val liveClient: GeminiLiveClient,
-    settingsRepository: SettingsRepository,
+    private val settingsRepository: SettingsRepository,
     keyVaultRepository: KeyVaultRepository
 ) : ViewModel() {
 
@@ -38,7 +43,11 @@ class LiveViewModel(
     ) { prefs, vault, session ->
         LiveScreenState(
             liveModel = prefs.liveModel,
+            liveVoiceName = prefs.liveVoiceName,
+            defaultAudioRoute = runCatching { AudioRouteMode.valueOf(prefs.defaultAudioRoute) }
+                .getOrDefault(AudioRouteMode.SPEAKER),
             idleTimeout = prefs.liveIdleTimeout,
+            language = prefs.language,
             hasActiveGeminiKey = vault.activeGeminiKeyCount > 0,
             session = session
         )
@@ -67,6 +76,11 @@ class LiveViewModel(
 
     fun setAudioRoute(route: AudioRouteMode) {
         liveClient.setAudioRoute(route)
+        viewModelScope.launch { settingsRepository.setDefaultAudioRoute(route.name) }
+    }
+
+    fun setLiveVoice(voiceName: String) {
+        viewModelScope.launch { settingsRepository.setLiveVoiceName(voiceName) }
     }
 
     class Factory(

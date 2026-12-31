@@ -10,6 +10,7 @@ import android.provider.Settings
 import com.salik.agent.core.util.safeStartActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -38,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -247,7 +249,10 @@ private fun PermissionRow(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
                 Surface(
                     shape = RoundedCornerShape(50),
@@ -265,6 +270,8 @@ private fun PermissionRow(
                         } else {
                             MaterialTheme.colorScheme.onErrorContainer
                         },
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
@@ -277,11 +284,12 @@ private fun PermissionRow(
         }
         OutlinedButton(
             onClick = onOpen,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
             modifier = Modifier
                 .heightIn(min = 48.dp)
                 .testTag(testTag)
         ) {
-            Text(openLabel)
+            Text(openLabel, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
         }
     }
 }

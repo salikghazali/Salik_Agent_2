@@ -147,12 +147,18 @@ class AppGraph(val app: Application) {
 
     val assistantBubble: FloatingAssistantBubble = FloatingAssistantBubble(context = app)
 
+    val autonomousRunner: com.salik.agent.core.agent.AutonomousPhoneTaskRunner =
+        com.salik.agent.core.agent.AutonomousPhoneTaskRunner(
+            driver = com.salik.agent.core.agent.AccessibilityPhoneDriver(app)
+        )
+
     private val stopOverlay: FloatingStopOverlay = FloatingStopOverlay(
         context = app,
         onStopRequested = {
             if (::agentRuntime.isInitialized) {
                 agentRuntime.cancelAllJobs()
             }
+            autonomousRunner.cancel()
         }
     )
 
@@ -195,7 +201,8 @@ class AppGraph(val app: Application) {
         context = app,
         settingsRepository = settingsRepository,
         chatRepository = chatRepository,
-        failoverRouter = failoverRouter
+        failoverRouter = failoverRouter,
+        autonomousRunner = autonomousRunner
     )
 }
 

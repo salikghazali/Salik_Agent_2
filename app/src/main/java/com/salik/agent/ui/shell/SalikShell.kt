@@ -154,7 +154,8 @@ fun SalikShell(
                                 toolRegistry = appGraph.toolRegistry,
                                 policyEngine = appGraph.policyEngine,
                                 modelGateway = appGraph.modelGateway,
-                                appContext = appGraph.app
+                                appContext = appGraph.app,
+                                autonomousRunner = appGraph.autonomousRunner
                             )
                         )
                         ChatScreen(

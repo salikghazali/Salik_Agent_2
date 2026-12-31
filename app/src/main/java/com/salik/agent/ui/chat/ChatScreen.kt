@@ -1,5 +1,18 @@
 package com.salik.agent.ui.chat
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -16,8 +29,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -31,11 +46,16 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.SwapHoriz
@@ -44,15 +64,21 @@ import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,7 +87,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -72,10 +100,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.salik.agent.data.local.db.MessageEntity
+import com.salik.agent.data.model.AgentIntelligenceMode
 import com.salik.agent.data.model.AppLanguage
 import com.salik.agent.ui.components.AuroraRobotOrb
+import com.salik.agent.ui.components.AuroraVoiceWaveform
 import com.salik.agent.ui.components.NoticeBanner
 import com.salik.agent.ui.components.RobotMood
 import com.salik.agent.ui.components.SalikLoadingView
@@ -83,7 +114,6 @@ import com.salik.agent.ui.components.SalikMiniAvatar
 import com.salik.agent.ui.components.SalikPointerTracker
 import com.salik.agent.ui.components.salikLookAtSurface
 import com.salik.agent.ui.i18n.LocalSalikStrings
-import com.salik.agent.ui.voice.VoiceListeningOverlay
 import com.salik.agent.ui.theme.AuroraBorderMint
 import com.salik.agent.ui.theme.AuroraBorderPeach
 import com.salik.agent.ui.theme.AuroraBorderSky
@@ -94,6 +124,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
     viewModel: ChatViewModel,
@@ -107,11 +138,207 @@ fun ChatScreen(
 ) {
     val strings = LocalSalikStrings.current
     val glass = LocalGlassTokens.current
+    val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val composerText by viewModel.composerText.collectAsStateWithLifecycle()
+    val attachments by viewModel.attachments.collectAsStateWithLifecycle()
+
     var showHistorySheet by remember { mutableStateOf(false) }
-    var showPlusMenu by remember { mutableStateOf(false) }
-    var showVoiceOverlay by remember { mutableStateOf(false) }
+    var showPlusSheet by remember { mutableStateOf(false) }
+
+    // Inline Speech-to-Text dictation state (NEVER opens Live Session!)
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    var isDictating by remember { mutableStateOf(false) }
+    var dictationRms by remember { mutableFloatStateOf(0f) }
+    var dictationHint by remember { mutableStateOf<String?>(null) }
+    var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
+
+    val fallbackSpeechLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        isDictating = false
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+            if (!spoken.isNullOrBlank()) {
+                viewModel.appendDictationText(spoken)
+                dictationHint = null
+            }
+        }
+    }
+
+    fun buildDictationIntent(lang: AppLanguage): Intent {
+        val localeTag = when (lang) {
+            AppLanguage.URDU -> "ur-PK"
+            AppLanguage.HINDI -> "hi-IN"
+            AppLanguage.ENGLISH -> "en-US"
+        }
+        return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+    }
+
+    fun stopDictation() {
+        isDictating = false
+        dictationRms = 0f
+        runCatching { speechRecognizer?.stopListening() }
+    }
+
+    fun startInlineDictation(lang: AppLanguage) {
+        if (isDictating) {
+            stopDictation()
+            return
+        }
+        dictationHint = null
+        val available = runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
+        if (!available) {
+            runCatching { fallbackSpeechLauncher.launch(buildDictationIntent(lang)) }
+                .onFailure { dictationHint = "Speech-to-text unavailable on this device." }
+            return
+        }
+        val rec = speechRecognizer ?: runCatching {
+            SpeechRecognizer.createSpeechRecognizer(context.applicationContext)
+        }.getOrNull()?.also { created ->
+            created.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    mainHandler.post { isDictating = true; dictationHint = "Listening… speak now" }
+                }
+                override fun onBeginningOfSpeech() = Unit
+                override fun onRmsChanged(rmsdB: Float) {
+                    mainHandler.post { dictationRms = ((rmsdB + 2f) / 11f).coerceIn(0f, 1f) }
+                }
+                override fun onBufferReceived(buffer: ByteArray?) = Unit
+                override fun onEndOfSpeech() {
+                    mainHandler.post { isDictating = false; dictationRms = 0f }
+                }
+                override fun onError(error: Int) {
+                    mainHandler.post {
+                        isDictating = false
+                        dictationRms = 0f
+                        dictationHint = if (error == SpeechRecognizer.ERROR_NO_MATCH) {
+                            "Didn't catch that. Tap mic to try again."
+                        } else null
+                    }
+                }
+                override fun onResults(results: Bundle?) {
+                    mainHandler.post {
+                        isDictating = false
+                        dictationRms = 0f
+                        val best = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        if (!best.isNullOrBlank()) {
+                            viewModel.appendDictationText(best)
+                            dictationHint = null
+                        }
+                    }
+                }
+                override fun onPartialResults(partialResults: Bundle?) {
+                    mainHandler.post {
+                        val partial = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()
+                        if (!partial.isNullOrBlank()) dictationHint = partial
+                    }
+                }
+                override fun onEvent(eventType: Int, params: Bundle?) = Unit
+            })
+            speechRecognizer = created
+        }
+
+        if (rec == null) {
+            runCatching { fallbackSpeechLauncher.launch(buildDictationIntent(lang)) }
+            return
+        }
+        runCatching {
+            rec.startListening(buildDictationIntent(lang))
+            isDictating = true
+        }.onFailure {
+            isDictating = false
+            runCatching { fallbackSpeechLauncher.launch(buildDictationIntent(lang)) }
+        }
+    }
+
+    val micPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startInlineDictation(state.preferences.language)
+        } else {
+            dictationHint = "Allow microphone permission to dictate."
+        }
+    }
+
+    // Real Android Photo Picker (zero storage permission!) with GetContent fallback
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.attachImageFromUri(context, uri)
+        }
+    }
+    val imageFallbackLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) viewModel.attachImageFromUri(context, uri)
+    }
+
+    // Real Android Document Picker (PDF, TXT, DOC, CSV, audio, etc.)
+    val docPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            viewModel.attachDocumentFromUri(context, uri)
+        }
+    }
+
+    // Camera quick photo capture
+    val cameraPreviewLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicturePreview()
+    ) { bitmap ->
+        if (bitmap != null) viewModel.attachCameraBitmap(bitmap)
+    }
+
+    val launchGallery: () -> Unit = {
+        runCatching {
+            photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        }.onFailure {
+            runCatching { imageFallbackLauncher.launch("image/*") }
+        }
+    }
+
+    val launchFilePicker: () -> Unit = {
+        runCatching {
+            docPickerLauncher.launch(
+                arrayOf(
+                    "application/pdf",
+                    "text/*",
+                    "application/msword",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    "audio/*",
+                    "*/*"
+                )
+            )
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                speechRecognizer?.cancel()
+                speechRecognizer?.destroy()
+            }
+            speechRecognizer = null
+        }
+    }
 
     LaunchedEffect(Unit) {
         val currentMood = com.salik.agent.ui.components.SalikMoodController.state.value
@@ -150,14 +377,14 @@ fun ChatScreen(
                 .widthIn(max = 720.dp)
                 .padding(bottom = 8.dp)
         ) {
-            // Single-line clean Aurora top bar (Back + History + Title + New Chat)
+            // Clean Aurora top bar: Back + History + Title/Model + Dedicated Live Voice + New Chat
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(60.dp)
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Surface(
                     onClick = onBack,
@@ -168,7 +395,7 @@ fun ChatScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = androidx.compose.material.icons.Icons.AutoMirrored.Outlined.ArrowBack,
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                             contentDescription = "Back",
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
@@ -195,7 +422,7 @@ fun ChatScreen(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = 12.dp),
+                        .padding(horizontal = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -220,6 +447,24 @@ fun ChatScreen(
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                // Dedicated Live Voice Session button (separate from inline dictation Mic!)
+                Surface(
+                    onClick = onOpenLive,
+                    shape = CircleShape,
+                    color = glass.cardFill,
+                    shadowElevation = if (glass.isDark) 0.dp else 3.dp,
+                    modifier = Modifier.size(48.dp).testTag("chat_topbar_live_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.GraphicEq,
+                            contentDescription = "Start Live Voice Session",
+                            tint = AuroraLavender,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -296,9 +541,7 @@ fun ChatScreen(
                     AiAgentHeroEmptyState(
                         hasKey = state.hasCloudKey,
                         language = state.preferences.language,
-                        onChipClick = { prompt ->
-                            viewModel.sendDirectPrompt(prompt)
-                        },
+                        onChipClick = { prompt -> viewModel.sendDirectPrompt(prompt) },
                         onOpenSettings = onOpenSettings
                     )
                 } else {
@@ -320,45 +563,70 @@ fun ChatScreen(
                 }
             }
 
-            // Expandable "+" quick shortcuts row
-            AnimatedVisibility(visible = showPlusMenu) {
-                Row(
+            // Pending confirmation gate for autonomous WhatsApp / sensitive actions
+            state.pendingConfirmation?.let { conf ->
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                        .testTag("chat_approval_card"),
+                    shape = RoundedCornerShape(18.dp),
+                    color = glass.cardFill,
+                    border = BorderStroke(1.5.dp, AuroraLavender)
                 ) {
-                    QuickActionPill("Live Voice", Icons.Outlined.GraphicEq) {
-                        showPlusMenu = false
-                        onOpenLive()
-                    }
-                    QuickActionPill("Run Phone Task", Icons.Outlined.AutoAwesome) {
-                        showPlusMenu = false
-                        onOpenTasks()
-                    }
-                    QuickActionPill("Model Settings", Icons.Outlined.SwapHoriz) {
-                        showPlusMenu = false
-                        onOpenSettings()
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = conf.title,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "To: ${conf.recipient}\n\"${conf.message}\"",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = viewModel::denyPendingPhoneAction,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("chat_approval_deny")
+                            ) {
+                                Text("Deny", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                            Button(
+                                onClick = viewModel::approvePendingPhoneAction,
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = glass.ctaFill, contentColor = glass.ctaContent),
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("chat_approval_approve")
+                            ) {
+                                Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Approve", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     }
                 }
             }
 
             // Intelligence Mode routing pills (Auto | Fast | Thinking | Research)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 2.dp),
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                com.salik.agent.data.model.AgentIntelligenceMode.entries.forEach { mode ->
+                items(AgentIntelligenceMode.entries) { mode ->
                     val active = state.preferences.intelligenceMode == mode
                     val label = when (mode) {
-                        com.salik.agent.data.model.AgentIntelligenceMode.AUTO -> "Auto"
-                        com.salik.agent.data.model.AgentIntelligenceMode.FAST -> "Fast"
-                        com.salik.agent.data.model.AgentIntelligenceMode.THINKING -> "Thinking"
-                        com.salik.agent.data.model.AgentIntelligenceMode.DEEP_RESEARCH -> "Research"
+                        AgentIntelligenceMode.AUTO -> "Auto"
+                        AgentIntelligenceMode.FAST -> "Fast"
+                        AgentIntelligenceMode.THINKING -> "Thinking"
+                        AgentIntelligenceMode.DEEP_RESEARCH -> "Research"
                     }
                     Surface(
                         onClick = { viewModel.setIntelligenceMode(mode) },
@@ -378,36 +646,93 @@ fun ChatScreen(
                                 ),
                                 color = if (active) glass.ctaContent else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
-                                softWrap = false
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
             }
 
-            // Signature Aurora Pro Pastel-Bordered Composer (ONLY ONE Mic button!)
+            // Signature Aurora Pro Pastel-Bordered Composer with separate actions!
             AuroraComposerBar(
                 text = composerText,
+                attachments = attachments,
                 isStreaming = state.isStreaming,
+                isDictating = isDictating,
+                dictationRms = dictationRms,
+                dictationHint = dictationHint,
                 canSend = state.hasConfiguredProvider,
                 modelBadge = state.preferences.textModel,
                 onTextChange = viewModel::updateComposerText,
                 onSend = viewModel::sendMessage,
                 onStop = viewModel::stopStreaming,
-                onTogglePlus = { showPlusMenu = !showPlusMenu },
-                onMicClick = { showVoiceOverlay = true }
+                onOpenPlusSheet = { showPlusSheet = true },
+                onAttachFile = launchFilePicker,
+                onAttachImage = launchGallery,
+                onRemoveAttachment = viewModel::removeAttachment,
+                onMicDictateClick = {
+                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                        PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                        startInlineDictation(state.preferences.language)
+                    } else {
+                        runCatching { micPermLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+                    }
+                }
             )
         }
     }
 
-    if (showVoiceOverlay) {
-        VoiceListeningOverlay(
-            initialLanguage = state.preferences.language,
-            onDismiss = { showVoiceOverlay = false },
-            onCommandReady = { transcript ->
-                viewModel.sendDirectPrompt(transcript)
+    // Compact "+" Modal Bottom Sheet with 6 distinct actions
+    if (showPlusSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showPlusSheet = false },
+            sheetState = sheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = glass.cardFill
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp)
+                    .testTag("chat_plus_sheet"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Add to message",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+                PlusSheetRow(Icons.Outlined.CameraAlt, "Take Photo", "Capture with camera", "plus_camera") {
+                    showPlusSheet = false
+                    runCatching { cameraPreviewLauncher.launch(null) }
+                }
+                PlusSheetRow(Icons.Outlined.Image, "Pick Image (Gallery)", "Zero-permission Photo Picker", "plus_gallery") {
+                    showPlusSheet = false
+                    launchGallery()
+                }
+                PlusSheetRow(Icons.Outlined.AttachFile, "Attach File", "PDF, TXT, DOC, CSV or audio", "plus_file") {
+                    showPlusSheet = false
+                    launchFilePicker()
+                }
+                PlusSheetRow(Icons.Outlined.GraphicEq, "Start Live Voice Session", "Hands-free Gemini Live audio", "plus_live") {
+                    showPlusSheet = false
+                    onOpenLive()
+                }
+                PlusSheetRow(Icons.Outlined.PhoneAndroid, "Run Phone Task", "Verified multi-step automation", "plus_task") {
+                    showPlusSheet = false
+                    onOpenTasks()
+                }
+                PlusSheetRow(Icons.Outlined.SwapHoriz, "Switch Model", "Choose cloud or local AI", "plus_model") {
+                    showPlusSheet = false
+                    onOpenServices()
+                }
             }
-        )
+        }
     }
 
     if (showHistorySheet) {
@@ -425,6 +750,57 @@ fun ChatScreen(
             onDelete = viewModel::deleteConversation,
             onDismiss = { showHistorySheet = false }
         )
+    }
+}
+
+@Composable
+private fun PlusSheetRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .testTag(tag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 
@@ -447,10 +823,10 @@ private fun AiAgentHeroEmptyState(
         verticalArrangement = Arrangement.Center
     ) {
         AuroraRobotOrb(
-            size = 158.dp,
+            size = 152.dp,
             mood = if (hasKey) RobotMood.IDLE else RobotMood.WAITING_APPROVAL
         )
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(20.dp))
         val heroTitle = when (language) {
             AppLanguage.URDU -> buildAnnotatedString {
                 append("میں آج آپ کی ")
@@ -477,7 +853,7 @@ private fun AiAgentHeroEmptyState(
             color = MaterialTheme.colorScheme.onBackground,
             textAlign = TextAlign.Center
         )
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         Row(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -504,14 +880,15 @@ private fun AiAgentHeroEmptyState(
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            softWrap = false
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
         }
         if (!hasKey) {
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Button(
                 onClick = onOpenSettings,
                 shape = RoundedCornerShape(999.dp),
@@ -521,16 +898,12 @@ private fun AiAgentHeroEmptyState(
                 ),
                 modifier = Modifier.heightIn(min = 48.dp).testTag("chat_open_settings_button")
             ) {
-                Text("Download Free AI / Add Key")
+                Text("Download Free AI / Add Key", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
 
-/**
- * Strict Column-based Aurora chat message row.
- * Action buttons sit cleanly BELOW and OUTSIDE the bubble — ZERO overlap ever.
- */
 @Composable
 private fun AuroraMessageRow(
     message: MessageEntity,
@@ -605,16 +978,13 @@ private fun AuroraMessageRow(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Pure bubble containing ONLY text / status / error
                 Surface(
                     shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 18.dp),
                     color = glass.cardFill,
                     shadowElevation = if (glass.isDark) 0.dp else 2.dp,
                     border = if (message.status == MessageEntity.STATUS_FAILED) {
                         BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
-                    } else {
-                        null
-                    }
+                    } else null
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -671,7 +1041,6 @@ private fun AuroraMessageRow(
                     }
                 }
 
-                // Separate subtle monochrome action bar BELOW the bubble (NEVER overlapping!)
                 if (message.content.isNotBlank() && message.status != MessageEntity.STATUS_STREAMING) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -691,34 +1060,21 @@ private fun AuroraMessageRow(
                                 )
                             }
                             IconButton(onClick = {}) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ThumbUp,
-                                    contentDescription = "Helpful",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Icon(Icons.Outlined.ThumbUp, contentDescription = "Helpful", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                             }
                             IconButton(onClick = {}) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ThumbDown,
-                                    contentDescription = "Not helpful",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Icon(Icons.Outlined.ThumbDown, contentDescription = "Not helpful", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                             }
                             IconButton(onClick = onRetry) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Refresh,
-                                    contentDescription = strings.chatRetryButton,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Icon(Icons.Outlined.Refresh, contentDescription = strings.chatRetryButton, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                             }
                         }
                         Text(
                             text = timeLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -728,41 +1084,23 @@ private fun AuroraMessageRow(
 }
 
 @Composable
-private fun QuickActionPill(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit
-) {
-    val glass = LocalGlassTokens.current
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
-        color = glass.cardFill,
-        shadowElevation = if (glass.isDark) 0.dp else 2.dp,
-        modifier = Modifier.heightIn(min = 48.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Icon(icon, contentDescription = null, tint = AuroraLavender, modifier = Modifier.size(16.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
-        }
-    }
-}
-
-@Composable
 private fun AuroraComposerBar(
     text: String,
+    attachments: List<ChatAttachment>,
     isStreaming: Boolean,
+    isDictating: Boolean,
+    dictationRms: Float,
+    dictationHint: String?,
     canSend: Boolean,
     modelBadge: String,
     onTextChange: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
-    onTogglePlus: () -> Unit,
-    onMicClick: () -> Unit
+    onOpenPlusSheet: () -> Unit,
+    onAttachFile: () -> Unit,
+    onAttachImage: () -> Unit,
+    onRemoveAttachment: (String) -> Unit,
+    onMicDictateClick: () -> Unit
 ) {
     val strings = LocalSalikStrings.current
     val glass = LocalGlassTokens.current
@@ -777,25 +1115,30 @@ private fun AuroraComposerBar(
             .background(borderBrush, RoundedCornerShape(26.dp))
             .padding(2.dp)
     ) {
-        // Subtle free & model header strip matching mockup
+        // Header strip with GUARANTEED spacing & ellipsis so labels never collide!
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = "100% Free · Unlimited",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = if (glass.isDark) Color(0xFF0F172A) else Color(0xFF334155)
+                color = Color(0xFF1E293B),
+                maxLines = 1,
+                softWrap = false
             )
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = modelBadge,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (glass.isDark) Color(0xFF0F172A) else Color(0xFF334155),
+                color = Color(0xFF334155),
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f).testTag("composer_model_badge")
             )
         }
 
@@ -809,6 +1152,80 @@ private fun AuroraComposerBar(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // Removable attachment chips (gallery thumbnails / filenames)
+                AnimatedVisibility(visible = attachments.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(attachments, key = { it.id }) { att ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                modifier = Modifier.testTag("attachment_chip_${att.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (att.isImage) Icons.Outlined.Image else Icons.Outlined.Description,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = att.displayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 120.dp)
+                                    )
+                                    IconButton(onClick = { onRemoveAttachment(att.id) }) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "Remove attachment",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Inline dictation live waveform bar
+                AnimatedVisibility(visible = isDictating || !dictationHint.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (isDictating) {
+                            AuroraVoiceWaveform(
+                                isActive = true,
+                                audioLevel = dictationRms.coerceAtLeast(0.28f),
+                                barCount = 7,
+                                maxBarHeight = 18.dp,
+                                barWidth = 3.dp
+                            )
+                        }
+                        Text(
+                            text = dictationHint ?: "Listening…",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
                 Row(
                     verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -844,25 +1261,32 @@ private fun AuroraComposerBar(
                     }
                 }
 
-                // Bottom toolbar: +, Attach, Image, ONE Mic (no duplicate!) on left, Jet Black Send on right
+                // Separate distinct actions: + (BottomSheet), Attach (OpenDocument), Image (PhotoPicker), Mic (Inline Dictation ONLY!)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ComposerCircleIcon(Icons.Outlined.Add, "Quick actions", onTogglePlus)
-                        ComposerCircleIcon(Icons.Outlined.AttachFile, "Attach file", onTogglePlus)
-                        ComposerCircleIcon(Icons.Outlined.Image, "Attach image", onTogglePlus)
-                        ComposerCircleIcon(Icons.Outlined.Mic, "Live Voice", onMicClick)
+                        ComposerCircleIcon(Icons.Outlined.Add, "More actions", "chat_plus_button", false, onOpenPlusSheet)
+                        ComposerCircleIcon(Icons.Outlined.AttachFile, "Attach file", "chat_attach_button", false, onAttachFile)
+                        ComposerCircleIcon(Icons.Outlined.Image, "Pick image", "chat_gallery_button", false, onAttachImage)
+                        ComposerCircleIcon(
+                            icon = if (isDictating) Icons.Outlined.Stop else Icons.Outlined.Mic,
+                            description = if (isDictating) "Stop dictation" else "Dictate message",
+                            testTag = "chat_mic_dictate_button",
+                            highlighted = isDictating,
+                            onClick = onMicDictateClick
+                        )
                     }
 
+                    val canSubmit = isStreaming || (canSend && (text.isNotBlank() || attachments.isNotEmpty()))
                     Surface(
                         onClick = if (isStreaming) onStop else onSend,
-                        enabled = isStreaming || (canSend && text.isNotBlank()),
+                        enabled = canSubmit,
                         shape = CircleShape,
                         color = if (isStreaming) MaterialTheme.colorScheme.error else glass.ctaFill,
                         modifier = Modifier
@@ -886,21 +1310,26 @@ private fun AuroraComposerBar(
 
 @Composable
 private fun ComposerCircleIcon(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     description: String,
+    testTag: String,
+    highlighted: Boolean,
     onClick: () -> Unit
 ) {
-    IconButton(onClick = onClick) {
+    IconButton(onClick = onClick, modifier = Modifier.testTag(testTag)) {
         Box(
             modifier = Modifier
                 .size(34.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+                .background(
+                    if (highlighted) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    CircleShape
+                ),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = description,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (highlighted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(17.dp)
             )
         }

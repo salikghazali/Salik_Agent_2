@@ -194,17 +194,28 @@ class GeminiLiveClient(
 
         val savedHandle = liveSessionStore.getHandle()
         val effectiveLivePrompt = "${prefs.buildPersonaInstruction()}\n\n$LIVE_SYSTEM_PROMPT"
+        val chosenVoice = prefs.liveVoiceName
+        val chosenRoute = runCatching { AudioRouteMode.valueOf(prefs.defaultAudioRoute) }
+            .getOrDefault(AudioRouteMode.SPEAKER)
+        val modelToUse = if (reconnectAttempt == 1 && prefs.liveModel == com.salik.agent.data.model.UserPreferences.DEFAULT_LIVE_MODEL) {
+            com.salik.agent.data.model.UserPreferences.FALLBACK_LIVE_MODEL
+        } else {
+            prefs.liveModel
+        }
         val setupFrame = LiveSetupBuilder.buildSetupFrame(
-            modelId = prefs.liveModel,
+            modelId = modelToUse,
             systemInstruction = effectiveLivePrompt,
             resumptionHandle = savedHandle,
-            toolsJson = toolRegistry.toGeminiToolsJson()
+            toolsJson = toolRegistry.toGeminiToolsJson(),
+            voiceName = chosenVoice
         )
 
         _uiState.update {
             it.copy(
                 connectionState = if (isReconnect) LiveConnectionState.RECONNECTING else LiveConnectionState.CONNECTING,
                 sessionResumed = !savedHandle.isNullOrBlank(),
+                activeVoiceName = chosenVoice,
+                audioRoute = if (!isReconnect) chosenRoute else it.audioRoute,
                 statusError = null
             )
         }

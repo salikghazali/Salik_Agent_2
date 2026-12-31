@@ -38,6 +38,8 @@ class SettingsRepository(
                 dynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false,
                 textModel = UserPreferences.normalizeTextModel(prefs[KEY_TEXT_MODEL]),
                 liveModel = UserPreferences.normalizeLiveModel(prefs[KEY_LIVE_MODEL]),
+                liveVoiceName = UserPreferences.normalizeVoiceName(prefs[KEY_LIVE_VOICE]),
+                defaultAudioRoute = UserPreferences.normalizeAudioRoute(prefs[KEY_DEFAULT_AUDIO_ROUTE]),
                 liveIdleTimeout = LiveIdleTimeout.fromMinutes(rawTimeout ?: 5),
                 openAiEnabled = prefs[KEY_OPENAI_ENABLED] ?: false,
                 openAiBaseUrl = prefs[KEY_OPENAI_BASE_URL] ?: "",
@@ -75,10 +77,21 @@ class SettingsRepository(
         dataStore.edit { it[KEY_LIVE_MODEL] = cleaned }
     }
 
+    suspend fun setLiveVoiceName(voiceName: String) {
+        val cleaned = UserPreferences.normalizeVoiceName(voiceName)
+        dataStore.edit { it[KEY_LIVE_VOICE] = cleaned }
+    }
+
+    suspend fun setDefaultAudioRoute(route: String) {
+        val cleaned = UserPreferences.normalizeAudioRoute(route)
+        dataStore.edit { it[KEY_DEFAULT_AUDIO_ROUTE] = cleaned }
+    }
+
     suspend fun resetModelsToDefault() {
         dataStore.edit {
             it[KEY_TEXT_MODEL] = UserPreferences.DEFAULT_TEXT_MODEL
             it[KEY_LIVE_MODEL] = UserPreferences.DEFAULT_LIVE_MODEL
+            it[KEY_LIVE_VOICE] = UserPreferences.DEFAULT_LIVE_VOICE
         }
     }
 
@@ -114,6 +127,8 @@ class SettingsRepository(
         private val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         private val KEY_TEXT_MODEL = stringPreferencesKey("text_model")
         private val KEY_LIVE_MODEL = stringPreferencesKey("live_model")
+        private val KEY_LIVE_VOICE = stringPreferencesKey("live_voice_name")
+        private val KEY_DEFAULT_AUDIO_ROUTE = stringPreferencesKey("default_audio_route")
         private val KEY_LIVE_IDLE_TIMEOUT_MIN = intPreferencesKey("live_idle_timeout_min")
         private val KEY_OPENAI_ENABLED = booleanPreferencesKey("openai_enabled")
         private val KEY_OPENAI_BASE_URL = stringPreferencesKey("openai_base_url")

@@ -92,12 +92,15 @@ class TelegramBridge(
     private val chatRepository: ChatRepository? = null,
     private val failoverRouter: LlmFailoverRouter? = null,
     private val api: TelegramApi = TelegramApi(),
-    private val approvalTokens: ApprovalTokenManager = ApprovalTokenManager()
+    private val approvalTokens: ApprovalTokenManager = ApprovalTokenManager(),
+    private val autonomousRunner: com.salik.agent.core.agent.AutonomousPhoneTaskRunner? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollJob: Job? = null
     private val logIdSeq = AtomicLong(1L)
     private val lastProgressEditMs = AtomicLong(0L)
+    @Volatile
+    private var lastPendingAutonomousGoal: String? = null
 
     private val _state = MutableStateFlow(TelegramBridgeState())
     val state: StateFlow<TelegramBridgeState> = _state.asStateFlow()
@@ -388,6 +391,31 @@ class TelegramBridge(
                     }
                     appendLog("IN", "$label approval: ${resolved.summary}")
                 }
+                data.startsWith("auto_approve:") || data.startsWith("auto_deny:") -> {
+                    val approved = data.startsWith("auto_approve:")
+                    val runner = autonomousRunner
+                    val pendingGoal = lastPendingAutonomousGoal
+                    lastPendingAutonomousGoal = null
+                    api.answerCallbackQuery(token, cbId, if (approved) "Sending…" else "Denied")
+                    if (!approved || runner == null || pendingGoal.isNullOrBlank()) {
+                        runner?.cancel()
+                        if (msgId > 0L && chatId.isNotBlank()) {
+                            api.editMessageText(token, chatId, msgId, "Cancelled: Message was not sent.")
+                        }
+                        appendLog("IN", "Autonomous action denied via Telegram")
+                        return
+                    }
+                    if (msgId > 0L && chatId.isNotBlank()) {
+                        api.editMessageText(token, chatId, msgId, "Approved — executing verified Send step…")
+                    }
+                    scope.launch {
+                        val finalState = runner.runGoal(pendingGoal, approvedForSend = true) { step ->
+                            api.sendMessage(token, chatId, "[Step ${step.stepNumber} · ${step.status}] ${step.title}: ${step.detail}")
+                        }
+                        api.sendLongMessage(token, chatId, "Final status: ${finalState.finalStatus}\n${finalState.summary}")
+                    }
+                    appendLog("IN", "Autonomous send approved via Telegram")
+                }
                 data.startsWith("model:") -> {
                     val chosen = data.removePrefix("model:")
                     scope.launch { settingsRepository?.setTextModel(chosen) }
@@ -454,6 +482,8 @@ class TelegramBridge(
             }
             lower == "/stop" || lower == "stop" -> {
                 agentRuntime.cancelAllJobs()
+                autonomousRunner?.cancel()
+                lastPendingAutonomousGoal = null
                 approvalTokens.clearAll()
                 api.sendMessage(token, chatId, "Stopped. All active tasks and pending approvals cleared.")
                 appendLog("SYS", "Owner triggered /stop")
@@ -523,6 +553,52 @@ class TelegramBridge(
                 "Blocked by safety guardrail: Banking, wallet, password, or OTP screen detected. Phone action refused."
             )
             appendLog("SYS", "Blocked remote action on sensitive screen")
+            return
+        }
+
+        val parsed = com.salik.agent.core.agent.PhoneIntentParser.parse(safeText)
+        val runner = autonomousRunner
+        if (runner != null && parsed !is com.salik.agent.core.agent.ParsedPhoneIntent.GenericMultiStep) {
+            val progressMsgId = api.sendMessage(
+                token,
+                chatId,
+                "Starting multi-step task…\nSend /stop anytime to cancel."
+            ).messageId
+            scope.launch {
+                val lines = mutableListOf<String>()
+                val finalState = runner.runGoal(safeText, approvedForSend = false) { step ->
+                    lines.add("• [${step.status}] ${step.title}: ${step.detail}")
+                    val body = lines.takeLast(6).joinToString("\n") + "\nSend /stop to cancel."
+                    if (progressMsgId > 0L) {
+                        api.editMessageText(token, chatId, progressMsgId, body)
+                    }
+                }
+                val pending = finalState.pendingConfirmation
+                if (pending != null) {
+                    lastPendingAutonomousGoal = safeText
+                    val keyboard = JSONObject().put(
+                        "inline_keyboard",
+                        JSONArray().put(
+                            JSONArray()
+                                .put(JSONObject().put("text", "Approve & Send").put("callback_data", "auto_approve:${pending.id}"))
+                                .put(JSONObject().put("text", "Deny").put("callback_data", "auto_deny:${pending.id}"))
+                        )
+                    )
+                    api.sendMessage(
+                        token,
+                        chatId,
+                        "${pending.title}\nTo: ${pending.recipient}\nMessage: \"${pending.message}\"",
+                        replyMarkup = keyboard
+                    )
+                } else {
+                    api.sendLongMessage(
+                        token,
+                        chatId,
+                        "Status: ${finalState.finalStatus}\n${finalState.summary}"
+                    )
+                }
+            }
+            appendLog("OUT", "Multi-step phone task started")
             return
         }
 
@@ -694,8 +770,10 @@ class TelegramBridge(
 
         private val REMOTE_KEYWORDS = listOf(
             "battery", "flashlight", "torch", "alarm", "call ", "dial ", "sms",
-            "whatsapp", "open app", "screenshot", "read screen", "volume", "dnd",
-            "بیٹری", "ٹارچ", "الارم", "کال", "اسکرین شاٹ", "بैटरी", "अलार्म"
+            "whatsapp", "wa ", "what ", "msg ", "open ", "open app", "kholo", "bhejo",
+            "screenshot", "read screen", "volume", "dnd",
+            "بیٹری", "ٹارچ", "الارم", "کال", "اسکرین شاٹ", "واٹس ایپ", "بھیج",
+            "بैटरी", "अलार्म", "व्हाट्सएप"
         )
 
         private const val HELP_TEXT = """

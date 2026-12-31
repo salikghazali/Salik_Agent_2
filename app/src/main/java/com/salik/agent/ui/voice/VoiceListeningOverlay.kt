@@ -66,11 +66,15 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.salik.agent.core.agent.ToolExecutionContext
 import com.salik.agent.core.logging.EncryptedLogExporter
 import com.salik.agent.core.util.salikAppGraphOrNull
@@ -106,6 +110,7 @@ fun VoiceListeningOverlay(
     onCommandReady: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val appGraph = remember(context) { context.salikAppGraphOrNull() }
     val glass = LocalGlassTokens.current
     val scope = rememberCoroutineScope()
@@ -125,6 +130,19 @@ fun VoiceListeningOverlay(
                     PackageManager.PERMISSION_GRANTED
             }.getOrDefault(false)
         )
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasPermission = runCatching {
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                        PackageManager.PERMISSION_GRANTED
+                }.getOrDefault(false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     var partialText by remember { mutableStateOf("") }
     var lastUserText by remember { mutableStateOf("") }
@@ -575,16 +593,19 @@ fun VoiceListeningOverlay(
                     }
                 }
 
-                // Trilingual switcher pills
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                // Trilingual switcher pills (safe on 360dp)
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf(
-                        AppLanguage.URDU to "اردو (RTL)",
-                        AppLanguage.ENGLISH to "English",
-                        AppLanguage.HINDI to "हिन्दी"
-                    ).forEach { (lang, label) ->
+                    items(
+                        listOf(
+                            AppLanguage.URDU to "اردو (RTL)",
+                            AppLanguage.ENGLISH to "English",
+                            AppLanguage.HINDI to "हिन्दी"
+                        )
+                    ) { (lang, label) ->
                         val active = selectedLang == lang
                         Surface(
                             onClick = {
@@ -601,7 +622,7 @@ fun VoiceListeningOverlay(
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Box(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -609,7 +630,8 @@ fun VoiceListeningOverlay(
                                     style = MaterialTheme.typography.labelLarge,
                                     color = if (active) glass.ctaContent else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
-                                    softWrap = false
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -780,7 +802,8 @@ fun VoiceListeningOverlay(
                             },
                             modifier = Modifier.padding(start = 6.dp),
                             maxLines = 1,
-                            softWrap = false
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -795,6 +818,7 @@ fun VoiceListeningOverlay(
                             containerColor = MaterialTheme.colorScheme.error,
                             contentColor = Color.White
                         ),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
                         modifier = Modifier
                             .heightIn(min = 52.dp)
                             .weight(1.2f)
@@ -805,7 +829,8 @@ fun VoiceListeningOverlay(
                             text = "End Live",
                             modifier = Modifier.padding(start = 6.dp),
                             maxLines = 1,
-                            softWrap = false
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }

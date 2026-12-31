@@ -24,6 +24,10 @@ class LlmFailoverRouter(
         geminiApiClient = geminiApiClient
     )
 ) {
+    fun cancelLocalGeneration() {
+        localLlmClient?.cancelCurrentGeneration()
+    }
+
     suspend fun fetchAvailableModels(): Result<List<RemoteModelInfo>> {
         val vault = keyVaultRepository.vaultFlow.first()
         val eligibleKeys = vault.geminiKeys.filter {

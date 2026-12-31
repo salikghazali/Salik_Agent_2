@@ -1,10 +1,17 @@
 package com.salik.agent.ui.live
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,28 +30,37 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.BluetoothAudio
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Hearing
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MicOff
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,20 +71,33 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.salik.agent.core.util.safeStartActivity
+import com.salik.agent.data.model.AppLanguage
+import com.salik.agent.data.model.GeminiLiveVoice
 import com.salik.agent.data.model.LiveIdleTimeout
 import com.salik.agent.service.live.AudioRouteMode
 import com.salik.agent.service.live.LiveConnectionState
+import com.salik.agent.service.live.VoicePreviewPlayer
+import com.salik.agent.ui.components.AuroraRobotOrb
+import com.salik.agent.ui.components.AuroraVoiceWaveform
 import com.salik.agent.ui.components.GlassCard
 import com.salik.agent.ui.components.LtrMonoText
+import com.salik.agent.ui.components.RobotMood
 import com.salik.agent.ui.i18n.LocalSalikStrings
-
-import com.salik.agent.data.model.AppLanguage
+import com.salik.agent.ui.theme.AuroraLavender
 import com.salik.agent.ui.theme.LocalGlassTokens
 import com.salik.agent.ui.voice.VoiceListeningOverlay
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LiveScreen(
     viewModel: LiveViewModel,
@@ -79,18 +108,34 @@ fun LiveScreen(
 ) {
     val strings = LocalSalikStrings.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val glass = LocalGlassTokens.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val session = state.session
     var showHandsFreeFallback by remember { mutableStateOf(false) }
+    var showVoicePickerSheet by remember { mutableStateOf(false) }
+    var micRequestedOnce by remember { mutableStateOf(false) }
 
-    var hasMicPermission by remember {
-        mutableStateOf(
-            runCatching {
-                ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                    PackageManager.PERMISSION_GRANTED
-            }.getOrDefault(false)
-        )
+    val previewPlayer = remember(context) { VoicePreviewPlayer(context) }
+    DisposableEffect(Unit) {
+        onDispose { previewPlayer.release() }
+    }
+
+    fun checkMicGranted(): Boolean = runCatching {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
+    var hasMicPermission by remember { mutableStateOf(checkMicGranted()) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasMicPermission = checkMicGranted()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val permissionsToRequest = remember {
@@ -108,10 +153,28 @@ fun LiveScreen(
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
-        val micGranted = results[Manifest.permission.RECORD_AUDIO] == true
+        micRequestedOnce = true
+        val micGranted = results[Manifest.permission.RECORD_AUDIO] == true || checkMicGranted()
         hasMicPermission = micGranted
         if (micGranted && state.hasActiveGeminiKey) {
             viewModel.startLive()
+        }
+    }
+
+    fun requestMicOrOpenSettings() {
+        val activity = context.findActivity()
+        val permanentlyDenied = micRequestedOnce && activity != null &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.RECORD_AUDIO) &&
+            !checkMicGranted()
+        if (permanentlyDenied) {
+            context.safeStartActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${context.packageName}")
+                )
+            )
+        } else {
+            runCatching { permissionLauncher.launch(permissionsToRequest) }
         }
     }
 
@@ -125,6 +188,8 @@ fun LiveScreen(
         LiveIdleTimeout.FIVE_MIN -> strings.timeout5Min
         LiveIdleTimeout.FIFTEEN_MIN -> strings.timeout15Min
     }
+
+    val selectedVoice = GeminiLiveVoice.fromName(state.liveVoiceName)
 
     val (statusLabel, statusBg, statusFg) = when {
         session.muted && isActive -> Triple(
@@ -174,10 +239,11 @@ fun LiveScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 640.dp)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Top navigation row with Back button
+            // Top navigation row with Back button & Voice Picker pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -201,10 +267,42 @@ fun LiveScreen(
                 }
                 Text(
                     text = strings.liveTitle,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                Surface(
+                    onClick = { showVoicePickerSheet = true },
+                    shape = RoundedCornerShape(999.dp),
+                    color = glass.cardFill,
+                    shadowElevation = if (glass.isDark) 0.dp else 2.dp,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("live_voice_picker_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.RecordVoiceOver,
+                            contentDescription = "Select voice",
+                            tint = AuroraLavender,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = selectedVoice.voiceName,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
             // Header & status card
@@ -216,42 +314,43 @@ fun LiveScreen(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .background(statusBg, CircleShape),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .background(statusBg, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.GraphicEq,
-                                    contentDescription = null,
-                                    tint = statusFg,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = strings.liveTitle,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                LtrMonoText(
-                                    text = "${state.liveModel} · ${strings.liveTimeoutLabel}: $timeoutLabel",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Outlined.GraphicEq,
+                                contentDescription = null,
+                                tint = statusFg,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${selectedVoice.voiceName} (${selectedVoice.genderLabel})",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            LtrMonoText(
+                                text = "${state.liveModel} · $timeoutLabel",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Surface(shape = RoundedCornerShape(50), color = statusBg) {
                             Text(
                                 text = statusLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = statusFg,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
@@ -292,17 +391,17 @@ fun LiveScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        com.salik.agent.ui.components.AuroraRobotOrb(
+                        AuroraRobotOrb(
                             size = 104.dp,
                             mood = when {
-                                isActive && !session.muted -> com.salik.agent.ui.components.RobotMood.LISTENING
+                                isActive && !session.muted -> RobotMood.LISTENING
                                 session.connectionState == LiveConnectionState.CONNECTING ||
-                                    session.connectionState == LiveConnectionState.RECONNECTING -> com.salik.agent.ui.components.RobotMood.THINKING
-                                else -> com.salik.agent.ui.components.RobotMood.IDLE
+                                    session.connectionState == LiveConnectionState.RECONNECTING -> RobotMood.THINKING
+                                else -> RobotMood.IDLE
                             },
                             audioLevel = if (session.muted || !isActive) 0f else session.micLevel
                         )
-                        com.salik.agent.ui.components.AuroraVoiceWaveform(
+                        AuroraVoiceWaveform(
                             isActive = isActive && !session.muted,
                             audioLevel = if (session.muted || !isActive) 0.1f else session.micLevel.coerceAtLeast(0.24f),
                             barCount = 15,
@@ -331,7 +430,10 @@ fun LiveScreen(
                     if (!state.hasActiveGeminiKey) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
-                                onClick = { showHandsFreeFallback = true },
+                                onClick = {
+                                    if (hasMicPermission) showHandsFreeFallback = true
+                                    else requestMicOrOpenSettings()
+                                },
                                 shape = RoundedCornerShape(999.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -340,7 +442,12 @@ fun LiveScreen(
                             ) {
                                 Icon(Icons.Outlined.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text(if (hasMicPermission) "Start Hands-Free Voice" else "Enable Microphone to Talk")
+                                Text(
+                                    text = if (hasMicPermission) "Start Hands-Free Voice" else "Enable Mic",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             OutlinedButton(
                                 onClick = onOpenSettings,
@@ -350,12 +457,17 @@ fun LiveScreen(
                                     .heightIn(min = 48.dp)
                                     .testTag("live_open_settings_button")
                             ) {
-                                Text(strings.actionOpenSettings)
+                                Text(
+                                    text = strings.actionOpenSettings,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     } else if (!hasMicPermission && !isActive) {
                         Button(
-                            onClick = { runCatching { permissionLauncher.launch(permissionsToRequest) } },
+                            onClick = { requestMicOrOpenSettings() },
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -364,7 +476,12 @@ fun LiveScreen(
                         ) {
                             Icon(Icons.Outlined.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Enable Microphone to Talk")
+                            Text(
+                                text = "Enable Mic",
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     } else {
                         Row(
@@ -375,7 +492,7 @@ fun LiveScreen(
                                 Button(
                                     onClick = {
                                         if (hasMicPermission) viewModel.startLive()
-                                        else permissionLauncher.launch(permissionsToRequest)
+                                        else requestMicOrOpenSettings()
                                     },
                                     modifier = Modifier
                                         .weight(1f)
@@ -384,11 +501,17 @@ fun LiveScreen(
                                 ) {
                                     Icon(Icons.Outlined.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(strings.liveStartButton)
+                                    Text(
+                                        text = strings.liveStartButton,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             } else {
                                 OutlinedButton(
                                     onClick = viewModel::toggleMute,
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .heightIn(min = 48.dp)
@@ -400,10 +523,16 @@ fun LiveScreen(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.width(6.dp))
-                                    Text(if (session.muted) strings.liveUnmuteButton else strings.liveMuteButton)
+                                    Text(
+                                        text = if (session.muted) strings.liveUnmuteButton else strings.liveMuteButton,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                                 Button(
                                     onClick = viewModel::stopLive,
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = MaterialTheme.colorScheme.error,
                                         contentColor = MaterialTheme.colorScheme.onError
@@ -415,81 +544,115 @@ fun LiveScreen(
                                 ) {
                                     Icon(Icons.Outlined.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text(strings.liveStopButton)
+                                    Text(
+                                        text = strings.liveStopButton,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
                     }
 
-                    // Audio route selector (Speaker / Bluetooth / Earpiece)
+                    // Audio route selector (equal width at 360dp, zero clipping)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FilterChip(
-                            selected = session.audioRoute == AudioRouteMode.SPEAKER,
-                            onClick = { viewModel.setAudioRoute(AudioRouteMode.SPEAKER) },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text(strings.liveSpeakerLabel) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("live_route_speaker")
-                        )
-                        FilterChip(
-                            selected = session.audioRoute == AudioRouteMode.BLUETOOTH,
-                            onClick = { viewModel.setAudioRoute(AudioRouteMode.BLUETOOTH) },
-                            leadingIcon = { Icon(Icons.Outlined.BluetoothAudio, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text(strings.liveBluetoothLabel) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("live_route_bluetooth")
-                        )
-                        FilterChip(
-                            selected = session.audioRoute == AudioRouteMode.EARPIECE,
-                            onClick = { viewModel.setAudioRoute(AudioRouteMode.EARPIECE) },
-                            leadingIcon = { Icon(Icons.Outlined.Hearing, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                            label = { Text(strings.liveEarpieceLabel) },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("live_route_earpiece")
-                        )
+                        listOf(
+                            Triple(AudioRouteMode.SPEAKER, strings.liveSpeakerLabel, Icons.AutoMirrored.Outlined.VolumeUp to "live_route_speaker"),
+                            Triple(AudioRouteMode.BLUETOOTH, strings.liveBluetoothLabel, Icons.Outlined.BluetoothAudio to "live_route_bluetooth"),
+                            Triple(AudioRouteMode.EARPIECE, strings.liveEarpieceLabel, Icons.Outlined.Hearing to "live_route_earpiece")
+                        ).forEach { (mode, label, iconAndTag) ->
+                            val selected = session.audioRoute == mode
+                            Surface(
+                                onClick = { viewModel.setAudioRoute(mode) },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                },
+                                border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag(iconAndTag.second)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = iconAndTag.first,
+                                        contentDescription = null,
+                                        tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilterChip(
                             selected = session.screenSharing,
                             onClick = viewModel::toggleScreenSharing,
                             enabled = isActive,
-                            label = { Text(if (session.screenSharing) strings.liveScreenShareOn else strings.liveScreenShareOff) },
+                            label = {
+                                Text(
+                                    text = if (session.screenSharing) strings.liveScreenShareOn else strings.liveScreenShareOff,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             modifier = Modifier
+                                .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .testTag("live_screen_share_toggle")
                         )
                         TextButton(
                             onClick = onOpenSettings,
+                            contentPadding = PaddingValues(horizontal = 10.dp),
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("live_adjust_timeout_button")
                         ) {
-                            Text(strings.liveActionAdjustTimeout)
+                            Text(
+                                text = strings.liveActionAdjustTimeout,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
             }
 
-            // Captions transcript
+            // Captions transcript card (bounded height inside verticalScroll so it never fights scrolling)
             GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
+                    .heightIn(min = 180.dp, max = 300.dp)
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -500,7 +663,9 @@ fun LiveScreen(
                     )
                     if (session.captions.isEmpty()) {
                         Box(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 120.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -512,7 +677,9 @@ fun LiveScreen(
                     } else {
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 120.dp, max = 240.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 8.dp)
                         ) {
@@ -547,6 +714,65 @@ fun LiveScreen(
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(84.dp))
+        }
+    }
+
+    if (showVoicePickerSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showVoicePickerSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Choose Gemini Live Voice",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Male Voices",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                GeminiLiveVoice.maleVoices.forEach { voice ->
+                    QuickVoiceRow(
+                        voice = voice,
+                        selected = selectedVoice == voice,
+                        onSelect = {
+                            viewModel.setLiveVoice(voice.voiceName)
+                            showVoicePickerSheet = false
+                        },
+                        onPreview = { previewPlayer.preview(voice, state.language) }
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    text = "Female Voices",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = AuroraLavender
+                )
+                GeminiLiveVoice.femaleVoices.forEach { voice ->
+                    QuickVoiceRow(
+                        voice = voice,
+                        selected = selectedVoice == voice,
+                        onSelect = {
+                            viewModel.setLiveVoice(voice.voiceName)
+                            showVoicePickerSheet = false
+                        },
+                        onPreview = { previewPlayer.preview(voice, state.language) }
+                    )
+                }
+            }
         }
     }
 
@@ -560,4 +786,65 @@ fun LiveScreen(
             }
         )
     }
+}
+
+@Composable
+private fun QuickVoiceRow(
+    voice: GeminiLiveVoice,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    onPreview: () -> Unit
+) {
+    Surface(
+        onClick = onSelect,
+        shape = RoundedCornerShape(14.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f)
+        },
+        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .testTag("live_quick_voice_${voice.voiceName.lowercase()}")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = voice.voiceName,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${voice.genderLabel} · ${voice.description}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            OutlinedButton(
+                onClick = onPreview,
+                shape = RoundedCornerShape(999.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Icon(Icons.Outlined.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(2.dp))
+                Text("Preview", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
