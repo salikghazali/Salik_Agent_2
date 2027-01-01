@@ -139,6 +139,10 @@
                 android:resource="@xml/salik_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".automation.ActionApprovalReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

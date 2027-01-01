@@ -152,6 +152,18 @@ fun SalikShell(
                                 pendingDashboardSection = DashboardSection.TASK_CENTER
                                 navController.navigate(SalikDestination.BLUEPRINT_DASHBOARD.route)
                             },
+                            onOpenPinnedPlugin = { pluginId ->
+                                when (pluginId) {
+                                    "custom_news" -> navController.navigate(SalikDestination.CUSTOM_NEWS.route)
+                                    "sports_updates" -> navController.navigate(SalikDestination.SPORTS_UPDATES.route)
+                                    "artist_updates" -> navController.navigate(SalikDestination.ARTIST_UPDATES.route)
+                                    "travel_plans" -> navController.navigate(SalikDestination.TRAVEL_PLANS.route)
+                                    "mail_connector" -> navController.navigate(SalikDestination.MAIL_CONNECTOR.route)
+                                    "calendar" -> navController.navigate(SalikDestination.CALENDAR.route)
+                                    "voice_notes" -> navController.navigate(SalikDestination.VOICE_NOTES.route)
+                                    else -> navController.navigate(SalikDestination.PLUGINS.route)
+                                }
+                            },
                             onRunVoicePrompt = { prompt ->
                                 pendingChatPrompt = prompt
                                 navigateTo(SalikDestination.CHAT)
@@ -180,7 +192,9 @@ fun SalikShell(
                                 modelGateway = appGraph.modelGateway,
                                 appContext = appGraph.app,
                                 autonomousRunner = appGraph.autonomousRunner,
-                                memoryRepository = appGraph.memoryRepository
+                                memoryRepository = appGraph.memoryRepository,
+                                universalExecutorProvider = appGraph::buildUniversalExecutor,
+                                universalEnabledProvider = { appGraph.currentSyncState().universalUiEngineEnabled }
                             )
                         )
                         ChatScreen(
@@ -294,7 +308,8 @@ fun SalikShell(
                                     }
                                 }
                             },
-                            onBack = safePopBack
+                            onBack = safePopBack,
+                            language = prefs.language
                         )
                     }
                     composable(SalikDestination.LIVE.route) {

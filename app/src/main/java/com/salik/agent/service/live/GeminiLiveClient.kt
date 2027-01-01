@@ -44,7 +44,8 @@ class GeminiLiveClient(
     private val liveSessionStore: LiveSessionStore,
     private val toolRegistry: ToolRegistry,
     private val agentRuntime: AgentRuntime,
-    private val settingsSyncValidator: com.salik.agent.feature.settings.SettingsSyncValidator? = null
+    private val settingsSyncValidator: com.salik.agent.feature.settings.SettingsSyncValidator? = null,
+    private val actionApprovalBridge: com.salik.agent.automation.ActionApprovalBridge? = null
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -357,16 +358,27 @@ class GeminiLiveClient(
             .url(LiveSetupBuilder.buildWsUrl(apiKey))
             .build()
 
+        com.salik.agent.automation.AutomationDebugLog.vad(
+            "Config",
+            "autoVad=${syncState.continuousLiveVadEnabled} start=${syncState.vadStartSensitivity} end=${syncState.vadEndSensitivity} silence=${syncState.vadSilenceDurationMs}ms"
+        )
+        com.salik.agent.automation.AutomationDebugLog.live(
+            "Connect",
+            "model=$modelToUse reconnect=$isReconnect resumed=${!savedHandle.isNullOrBlank()}"
+        )
+
         webSocket = okHttp.newWebSocket(
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     webSocket.send(setupFrame.toString())
+                    com.salik.agent.automation.AutomationDebugLog.live("Socket", "onOpen HTTP ${response.code} — SETUP_SENT")
                     _uiState.update { it.copy(connectionState = LiveConnectionState.SETUP_SENT) }
                     setupTimeoutJob?.cancel()
                     setupTimeoutJob = scope.launch {
                         delay(SETUP_HANDSHAKE_TIMEOUT_MS)
                         if (shouldStayConnected && !setupCompleted) {
+                            com.salik.agent.automation.AutomationDebugLog.error("Setup", "Handshake timeout after 15s")
                             handleSocketTermination(
                                 code = 408,
                                 reason = "Setup handshake timed out after 15s (network or unsupported model)."
@@ -376,11 +388,13 @@ class GeminiLiveClient(
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    com.salik.agent.automation.AutomationDebugLog.live("Frame", "TEXT (${text.length} chars)")
                     handleServerJson(webSocket, text)
                 }
 
                 override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                     // Gemini Live often sends setupComplete and server JSON as binary UTF-8 frames.
+                    com.salik.agent.automation.AutomationDebugLog.live("Frame", "BINARY UTF-8 (${bytes.size} bytes)")
                     handleServerJson(webSocket, bytes.utf8())
                 }
 
@@ -457,6 +471,7 @@ class GeminiLiveClient(
                     setupTimeoutJob = null
                     reconnectAttempt = 0
                     lastActivityMs = System.currentTimeMillis()
+                    com.salik.agent.automation.AutomationDebugLog.live("Setup", "setupComplete received — CONNECTED")
                     _uiState.update {
                         it.copy(
                             connectionState = LiveConnectionState.CONNECTED,
@@ -491,12 +506,22 @@ class GeminiLiveClient(
                 is LiveServerEvent.InputTranscript -> {
                     lastActivityMs = System.currentTimeMillis()
                     appendCaption(isUser = true, text = event.text)
+                    val voiceDecision = actionApprovalBridge?.resolveFromVoice(event.text)
+                    if (voiceDecision != null) {
+                        val confirmNote = if (voiceDecision) {
+                            "Voice confirmed: Approved pending action."
+                        } else {
+                            "Voice cancelled: Pending action denied."
+                        }
+                        appendCaption(isUser = false, text = confirmNote)
+                    }
                 }
                 is LiveServerEvent.OutputTranscript -> {
                     lastActivityMs = System.currentTimeMillis()
                     appendCaption(isUser = false, text = event.text)
                 }
                 LiveServerEvent.Interrupted -> {
+                    com.salik.agent.automation.AutomationDebugLog.vad("BargeIn", "User interrupted AI playback")
                     audioEngine.flushPlaybackForBargeIn()
                 }
                 LiveServerEvent.TurnComplete -> Unit
@@ -532,6 +557,7 @@ class GeminiLiveClient(
                 is LiveServerEvent.Error -> {
                     setupTimeoutJob?.cancel()
                     val friendly = classifyLiveError(event.code, event.message)
+                    com.salik.agent.automation.AutomationDebugLog.error("Server", "code=${event.code} $friendly")
                     handleSocketTermination(code = event.code, reason = friendly)
                 }
             }

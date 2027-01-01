@@ -121,7 +121,9 @@ class TelegramBridge(
     private val telegramRepository: TelegramRepository? = null,
     private val geminiTranscribeClient: GeminiTranscribeClient? = null,
     private val geminiTtsEngine: GeminiTtsEngine? = null,
-    private val researchPdfPipeline: ResearchPdfPipeline? = null
+    private val researchPdfPipeline: ResearchPdfPipeline? = null,
+    private val universalExecutorProvider: (() -> com.salik.agent.automation.UniversalAgentExecutor?)? = null,
+    private val universalEnabledProvider: () -> Boolean = { true }
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var pollJob: Job? = null
@@ -883,6 +885,31 @@ class TelegramBridge(
             )
             appendLog("SYS", "Blocked remote action on sensitive screen")
             return
+        }
+
+        // Route through UniversalAgentExecutor first when enabled & Accessibility is connected
+        val universalExecutor = if (universalEnabledProvider()) universalExecutorProvider?.invoke() else null
+        if (universalExecutor != null) {
+            val routed = com.salik.agent.automation.CommandRouter.route(safeText)
+            val isRecognizedUniversal = routed.isNotEmpty() && routed.none { it is com.salik.agent.automation.AgentTool.Unknown }
+            if (isRecognizedUniversal) {
+                val progressMsgId = api.sendMessage(
+                    token,
+                    chatId,
+                    "Running Universal Agent (${routed.size} step(s))…\nApprove sensitive actions from notification or Live Voice."
+                ).messageId
+                scope.launch {
+                    val resultText = runCatching { universalExecutor.runCommand(safeText) }
+                        .getOrElse { err -> "Universal Agent error: ${KeyMasker.redactSecrets(err.message ?: "error")}" }
+                    if (progressMsgId > 0L) {
+                        api.editMessageText(token, chatId, progressMsgId, resultText.take(3_500))
+                    } else {
+                        api.sendLongMessage(token, chatId, resultText)
+                    }
+                }
+                appendLog("OUT", "Universal Agent task started")
+                return
+            }
         }
 
         val parsed = com.salik.agent.core.agent.PhoneIntentParser.parse(safeText)

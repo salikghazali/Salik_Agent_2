@@ -261,7 +261,8 @@ fun BlueprintSettingsHost(
                                     onTemperatureChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setLocalTemperature(v) } },
                                     onTopPChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setLocalTopP(v) } },
                                     onShowReasoningChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setLocalShowReasoning(v) } },
-                                    onFallbackModelChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setLocalFallbackModelId(v) } }
+                                    onFallbackModelChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setLocalFallbackModelId(v) } },
+                                    language = prefs.language
                                 )
                                 CustomModelLibrarySection(
                                     preferences = prefs,
@@ -307,7 +308,8 @@ fun BlueprintSettingsHost(
                                     onVadEndChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setVadEndSensitivity(v) } },
                                     onSilenceDurationChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setVadSilenceDurationMs(v) } },
                                     onInputTranscriptionChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setInputTranscriptionEnabled(v) } },
-                                    onOutputTranscriptionChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setOutputTranscriptionEnabled(v) } }
+                                    onOutputTranscriptionChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setOutputTranscriptionEnabled(v) } },
+                                    language = prefs.language
                                 )
                                 VoiceAudioSettingsSection(
                                     preferences = prefs,
@@ -329,7 +331,8 @@ fun BlueprintSettingsHost(
                                     onUniversalUiEngineChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setUniversalUiEngineEnabled(v) } },
                                     onWhatsAppFallbackChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setWhatsAppSmartSearchFallback(v) } },
                                     onContinuousLiveVadChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setContinuousLiveVadEnabled(v) } },
-                                    onTogglePackage = { pkg, enabled -> scope.launch { appGraph?.settingsSyncValidator?.setAutomationPackageEnabled(pkg, enabled) } }
+                                    onTogglePackage = { pkg, enabled -> scope.launch { appGraph?.settingsSyncValidator?.setAutomationPackageEnabled(pkg, enabled) } },
+                                    language = prefs.language
                                 )
                                 PermissionsOnboardingSection()
                             }
@@ -434,7 +437,8 @@ fun BlueprintSettingsHost(
                                     enabledPluginIds = enabledPluginIds,
                                     pinnedPluginIds = syncState.homePinnedPluginIds,
                                     onToggleEnabled = { id -> appGraph?.fcPluginStore?.togglePluginEnabled(id) },
-                                    onTogglePinnedOnHome = { id, pinned -> scope.launch { appGraph?.settingsSyncValidator?.setPluginPinnedOnHome(id, pinned) } }
+                                    onTogglePinnedOnHome = { id, pinned -> scope.launch { appGraph?.settingsSyncValidator?.setPluginPinnedOnHome(id, pinned) } },
+                                    language = prefs.language
                                 )
                             }
 
@@ -460,7 +464,7 @@ fun BlueprintSettingsHost(
                             }
 
                             SettingsCategory.SECURITY_PRIVACY -> {
-                                SecurityGatesStatusCard()
+                                SecurityGatesStatusCard(language = prefs.language)
                                 GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
                                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Text(

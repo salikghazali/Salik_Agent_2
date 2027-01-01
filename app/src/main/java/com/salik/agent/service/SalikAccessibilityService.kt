@@ -27,11 +27,14 @@ class SalikAccessibilityService : AccessibilityService() {
     lateinit var universalEngine: com.salik.agent.automation.UniversalUiEngine
         private set
 
+    fun isUniversalEngineReady(): Boolean = ::universalEngine.isInitialized
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         universalEngine = com.salik.agent.automation.UniversalUiEngine(this)
         instance = this
         _isConnected.value = true
+        com.salik.agent.automation.AutomationDebugLog.automation("Accessibility", "Service connected; UniversalUiEngine ready")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -41,13 +44,14 @@ class SalikAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
-        // No continuous feedback stream held.
+        com.salik.agent.automation.AutomationDebugLog.automation("Accessibility", "Service interrupted")
     }
 
     override fun onDestroy() {
         if (instance === this) {
             instance = null
             _isConnected.value = false
+            com.salik.agent.automation.AutomationDebugLog.automation("Accessibility", "Service disconnected")
         }
         super.onDestroy()
     }

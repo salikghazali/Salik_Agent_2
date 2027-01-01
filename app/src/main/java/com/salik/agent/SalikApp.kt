@@ -198,6 +198,40 @@ class AppGraph(val app: Application) {
             driver = com.salik.agent.core.agent.AccessibilityPhoneDriver(app)
         )
 
+    val actionApprovalBridge: com.salik.agent.automation.ActionApprovalBridge by lazy {
+        com.salik.agent.automation.ActionApprovalBridge(context = app)
+    }
+
+    val fileSearchEngine: com.salik.agent.automation.FileSearchEngine by lazy {
+        com.salik.agent.automation.FileSearchEngine(app)
+    }
+
+    @Volatile
+    private var cachedSyncState: com.salik.agent.feature.settings.SettingsSyncState =
+        com.salik.agent.feature.settings.SettingsSyncState()
+
+    fun currentSyncState(): com.salik.agent.feature.settings.SettingsSyncState = cachedSyncState
+
+    fun buildUniversalExecutor(): com.salik.agent.automation.UniversalAgentExecutor? {
+        val engine = com.salik.agent.service.SalikAccessibilityService.instance
+            ?.takeIf { it.isUniversalEngineReady() }
+            ?.universalEngine
+            ?: return null
+        return com.salik.agent.automation.UniversalAgentExecutor(
+            engine = engine,
+            files = fileSearchEngine,
+            approvalCallback = { label, details ->
+                actionApprovalBridge.requestApproval(label, details)
+            },
+            isPackageAllowed = { pkg ->
+                pkg !in cachedSyncState.disabledAutomationPackages
+            },
+            whatsAppSmartFallbackEnabled = {
+                cachedSyncState.whatsAppSmartSearchFallback
+            }
+        )
+    }
+
     private val stopOverlay: FloatingStopOverlay = FloatingStopOverlay(
         context = app,
         onStopRequested = {
@@ -205,6 +239,7 @@ class AppGraph(val app: Application) {
                 agentRuntime.cancelAllJobs()
             }
             autonomousRunner.cancel()
+            actionApprovalBridge.cancelActive("stop_overlay")
         }
     )
 
@@ -250,6 +285,11 @@ class AppGraph(val app: Application) {
             keyVaultRepository.seedBuildConfigGeminiKeyIfNeeded(BuildConfig.GEMINI_API_KEY)
             runCatching { workflowMacroRepository.ensureStarterMacrosSeeded() }
         }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            settingsSyncValidator.stateFlow.collect { state ->
+                cachedSyncState = state
+            }
+        }
     }
 
     lateinit var liveClient: GeminiLiveClient
@@ -263,7 +303,8 @@ class AppGraph(val app: Application) {
             liveSessionStore = liveSessionStore,
             toolRegistry = toolRegistry,
             agentRuntime = agentRuntime,
-            settingsSyncValidator = settingsSyncValidator
+            settingsSyncValidator = settingsSyncValidator,
+            actionApprovalBridge = actionApprovalBridge
         )
     }
 
@@ -292,7 +333,9 @@ class AppGraph(val app: Application) {
         telegramRepository = telegramRepository,
         geminiTranscribeClient = geminiTranscribeClient,
         geminiTtsEngine = geminiTtsEngine,
-        researchPdfPipeline = researchPdfPipeline
+        researchPdfPipeline = researchPdfPipeline,
+        universalExecutorProvider = ::buildUniversalExecutor,
+        universalEnabledProvider = { cachedSyncState.universalUiEngineEnabled }
     )
 }
 

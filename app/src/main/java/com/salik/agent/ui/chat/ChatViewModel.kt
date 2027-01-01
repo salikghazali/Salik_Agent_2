@@ -121,7 +121,9 @@ class ChatViewModel(
     private val modelGateway: AgentModelGateway? = null,
     private val appContext: Context? = null,
     private val autonomousRunner: AutonomousPhoneTaskRunner? = null,
-    private val memoryRepository: com.salik.agent.data.local.db.MemoryRepository? = null
+    private val memoryRepository: com.salik.agent.data.local.db.MemoryRepository? = null,
+    private val universalExecutorProvider: (() -> com.salik.agent.automation.UniversalAgentExecutor?)? = null,
+    private val universalEnabledProvider: () -> Boolean = { true }
 ) : ViewModel() {
 
     private val activeConversationId = MutableStateFlow<String?>(null)
@@ -467,6 +469,11 @@ class ChatViewModel(
             return
         }
 
+        // Route recognized commands through UniversalAgentExecutor when enabled & Accessibility is connected
+        if (currentAttachments.isEmpty() && tryLaunchUniversalTurn(rawText)) {
+            return
+        }
+
         // Route multi-step WhatsApp / YouTube / Open-and-Search commands straight through AutonomousPhoneTaskRunner
         if (currentAttachments.isEmpty() && autonomousRunner != null) {
             val parsed = PhoneIntentParser.parse(rawText)
@@ -489,6 +496,9 @@ class ChatViewModel(
         val text = prompt.trim()
         if (text.isEmpty() || isStreaming.value) return
         _composerText.value = ""
+        if (tryLaunchUniversalTurn(text)) {
+            return
+        }
         if (autonomousRunner != null) {
             val parsed = PhoneIntentParser.parse(text)
             if (parsed !is ParsedPhoneIntent.GenericMultiStep) {
@@ -497,6 +507,84 @@ class ChatViewModel(
             }
         }
         launchChatTurn(userPrompt = text, modelPrompt = text, appendUserMessage = true)
+    }
+
+    private fun tryLaunchUniversalTurn(rawText: String): Boolean {
+        if (!universalEnabledProvider()) return false
+        val executor = universalExecutorProvider?.invoke() ?: return false
+        val routed = com.salik.agent.automation.CommandRouter.route(rawText)
+        if (routed.isEmpty() || routed.any { it is com.salik.agent.automation.AgentTool.Unknown }) return false
+        launchUniversalTurn(rawText, executor)
+        return true
+    }
+
+    private fun launchUniversalTurn(
+        rawCommand: String,
+        executor: com.salik.agent.automation.UniversalAgentExecutor
+    ) {
+        failoverAlert.value = null
+        lastError.value = null
+        isStreaming.value = true
+        SalikMoodController.setState(RobotState.EXECUTING)
+
+        streamJob = viewModelScope.launch {
+            var conversationId = activeConversationId.value
+            var assistantMsgId = ""
+            try {
+                if (conversationId == null) {
+                    val created = chatRepository.createConversation(rawCommand)
+                    conversationId = created.id
+                    activeConversationId.value = created.id
+                }
+                chatRepository.addUserMessage(conversationId, rawCommand)
+                val streamingMsg = chatRepository.createStreamingModelMessage(
+                    conversationId = conversationId,
+                    modelUsed = "Universal Agent",
+                    providerLabel = "Accessibility"
+                )
+                assistantMsgId = streamingMsg.id
+                val output = withContext(Dispatchers.IO) {
+                    executor.runCommand(rawCommand)
+                }
+                chatRepository.updateMessage(
+                    id = assistantMsgId,
+                    conversationId = conversationId,
+                    content = output.ifBlank { "Done." },
+                    status = MessageEntity.STATUS_COMPLETE,
+                    modelUsed = "Universal Agent",
+                    providerLabel = "Accessibility"
+                )
+            } catch (e: CancellationException) {
+                if (conversationId != null && assistantMsgId.isNotEmpty()) {
+                    chatRepository.updateMessage(
+                        id = assistantMsgId,
+                        conversationId = conversationId,
+                        content = "Cancelled.",
+                        status = MessageEntity.STATUS_CANCELLED,
+                        modelUsed = "Universal Agent",
+                        providerLabel = "Accessibility"
+                    )
+                }
+                throw e
+            } catch (err: Throwable) {
+                val safeMsg = KeyMasker.redactSecrets(err.message ?: "Universal automation failed")
+                lastError.value = safeMsg
+                if (conversationId != null && assistantMsgId.isNotEmpty()) {
+                    chatRepository.updateMessage(
+                        id = assistantMsgId,
+                        conversationId = conversationId,
+                        content = safeMsg,
+                        status = MessageEntity.STATUS_FAILED,
+                        modelUsed = "Universal Agent",
+                        providerLabel = "Accessibility",
+                        errorMessage = safeMsg
+                    )
+                }
+            } finally {
+                isStreaming.value = false
+                SalikMoodController.setState(RobotState.IDLE)
+            }
+        }
     }
 
     fun retryLastTurn() {
@@ -1159,7 +1247,9 @@ class ChatViewModel(
         private val modelGateway: AgentModelGateway? = null,
         private val appContext: Context? = null,
         private val autonomousRunner: AutonomousPhoneTaskRunner? = null,
-        private val memoryRepository: com.salik.agent.data.local.db.MemoryRepository? = null
+        private val memoryRepository: com.salik.agent.data.local.db.MemoryRepository? = null,
+        private val universalExecutorProvider: (() -> com.salik.agent.automation.UniversalAgentExecutor?)? = null,
+        private val universalEnabledProvider: () -> Boolean = { true }
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1173,7 +1263,9 @@ class ChatViewModel(
                 modelGateway = modelGateway,
                 appContext = appContext,
                 autonomousRunner = autonomousRunner,
-                memoryRepository = memoryRepository
+                memoryRepository = memoryRepository,
+                universalExecutorProvider = universalExecutorProvider,
+                universalEnabledProvider = universalEnabledProvider
             ) as T
         }
     }

@@ -121,6 +121,7 @@ fun HomeDashboardScreen(
     onOpenServices: () -> Unit = onOpenSettings,
     onOpenApprovals: () -> Unit = onOpenTasks,
     onOpenDashboard: () -> Unit = {},
+    onOpenPinnedPlugin: (String) -> Unit = {},
     onRunVoicePrompt: (String) -> Unit = { onOpenChat() }
 ) {
     val context = LocalContext.current
@@ -135,6 +136,9 @@ fun HomeDashboardScreen(
     val tasks by appGraph.agentRepository.tasksFlow.collectAsStateWithLifecycle(emptyList())
     val pendingApprovals by appGraph.agentRepository.pendingApprovalsFlow.collectAsStateWithLifecycle(emptyList())
     val enabledHomeWidgets by appGraph.homeWidgetPreferences.enabledWidgets.collectAsStateWithLifecycle(emptySet())
+    val syncState by appGraph.settingsSyncValidator.stateFlow.collectAsStateWithLifecycle(
+        com.salik.agent.feature.settings.SettingsSyncState()
+    )
     var showVoiceOverlay by remember { mutableStateOf(false) }
     val moodColor = LocalSalikMoodColor.current
     val lookTracker = remember { SalikPointerTracker() }
@@ -385,6 +389,48 @@ fun HomeDashboardScreen(
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     maxLines = 1
                 )
+            }
+
+            // 5b. Compact shortcut chips ONLY for plugins toggled "Show on Home"
+            if (syncState.homePinnedPluginIds.isNotEmpty()) {
+                val orderedPins = remember(syncState.homePinnedPluginIds) {
+                    HOME_PLUGIN_ORDER.filter { it in syncState.homePinnedPluginIds } +
+                        syncState.homePinnedPluginIds.filterNot { it in HOME_PLUGIN_ORDER }.sorted()
+                }
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_pinned_plugins_row"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    orderedPins.forEach { pluginId ->
+                        Surface(
+                            onClick = { onOpenPinnedPlugin(pluginId) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = glass.cardFill,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+                            shadowElevation = if (glass.isDark) 0.dp else 2.dp,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("home_pinned_plugin_$pluginId")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = localizedPinnedPluginLabel(pluginId, prefs.language),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // 6. Minimal 2 Essential Shortcuts (Finance & AI Services)
@@ -832,4 +878,53 @@ private fun hasNotificationPermission(context: Context): Boolean = if (Build.VER
     }.getOrDefault(false)
 } else {
     true
+}
+
+internal val HOME_PLUGIN_ORDER = listOf(
+    "custom_news",
+    "sports_updates",
+    "artist_updates",
+    "travel_plans",
+    "mail_connector",
+    "calendar",
+    "voice_notes"
+)
+
+internal fun localizedPinnedPluginLabel(pluginId: String, language: AppLanguage): String = when (pluginId) {
+    "custom_news" -> when (language) {
+        AppLanguage.URDU -> "کسٹم خبریں"
+        AppLanguage.HINDI -> "कस्टम न्यूज़"
+        AppLanguage.ENGLISH -> "Custom News"
+    }
+    "sports_updates" -> when (language) {
+        AppLanguage.URDU -> "کھیل اپڈیٹس"
+        AppLanguage.HINDI -> "स्पोर्ट्स अपडेट"
+        AppLanguage.ENGLISH -> "Sports"
+    }
+    "artist_updates" -> when (language) {
+        AppLanguage.URDU -> "فنکار اپڈیٹس"
+        AppLanguage.HINDI -> "आर्टिस्ट अपडेट"
+        AppLanguage.ENGLISH -> "Artists"
+    }
+    "travel_plans" -> when (language) {
+        AppLanguage.URDU -> "سفر کے منصوبے"
+        AppLanguage.HINDI -> "यात्रा योजना"
+        AppLanguage.ENGLISH -> "Travel"
+    }
+    "mail_connector" -> when (language) {
+        AppLanguage.URDU -> "ای میل"
+        AppLanguage.HINDI -> "मेल"
+        AppLanguage.ENGLISH -> "Mail"
+    }
+    "calendar" -> when (language) {
+        AppLanguage.URDU -> "کیلنڈر"
+        AppLanguage.HINDI -> "कैलेंडर"
+        AppLanguage.ENGLISH -> "Calendar"
+    }
+    "voice_notes" -> when (language) {
+        AppLanguage.URDU -> "وائس نوٹس"
+        AppLanguage.HINDI -> "वॉइस नोट्स"
+        AppLanguage.ENGLISH -> "Voice Notes"
+    }
+    else -> pluginId.replace('_', ' ').replaceFirstChar { it.uppercase() }
 }

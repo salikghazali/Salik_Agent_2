@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.BluetoothAudio
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Hearing
 import androidx.compose.material.icons.outlined.Mic
@@ -122,12 +123,16 @@ fun LiveScreen(
     val session = state.session
     var showHandsFreeFallback by remember { mutableStateOf(false) }
     var showVoicePickerSheet by remember { mutableStateOf(false) }
+    var showDebugLogSheet by remember { mutableStateOf(false) }
     var micRequestedOnce by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
-    val sharedTts = remember(context) {
-        (context.applicationContext as? SalikApp)?.appGraph?.geminiTtsEngine
+    val appGraph = remember(context) {
+        (context.applicationContext as? SalikApp)?.appGraph
     }
+    val sharedTts = appGraph?.geminiTtsEngine
+    val pendingApproval by (appGraph?.actionApprovalBridge?.pendingRequest
+        ?: remember { kotlinx.coroutines.flow.MutableStateFlow(null) }).collectAsStateWithLifecycle()
     val previewPlayer = remember(context, sharedTts) {
         if (sharedTts != null) VoicePreviewPlayer(context, sharedTts) else VoicePreviewPlayer(context)
     }
@@ -338,6 +343,24 @@ fun LiveScreen(
                     modifier = Modifier.weight(1f)
                 )
                 Surface(
+                    onClick = { showDebugLogSheet = true },
+                    shape = CircleShape,
+                    color = glass.cardFill,
+                    shadowElevation = if (glass.isDark) 0.dp else 2.dp,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("live_debug_log_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.BugReport,
+                            contentDescription = "Open Debug Log",
+                            tint = AuroraLavender,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Surface(
                     onClick = { showVoicePickerSheet = true },
                     shape = RoundedCornerShape(999.dp),
                     color = glass.cardFill,
@@ -365,6 +388,79 @@ fun LiveScreen(
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+            }
+
+            // Pending sensitive-action voice/notification approval banner
+            pendingApproval?.let { req ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("live_pending_approval_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = when (state.language) {
+                                AppLanguage.URDU -> "منظوری درکار ہے (بولیں: 'ہاں بھیج دو' یا 'نہیں')"
+                                AppLanguage.HINDI -> "स्वीकृति चाहिए (बोलें: 'हाँ भेज दो' या 'नहीं')"
+                                AppLanguage.ENGLISH -> "Approval required (say 'Yes, send it' or 'Cancel')"
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                        Text(
+                            text = req.details,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    appGraph?.actionApprovalBridge?.resolveDecision(
+                                        req.requestId, approved = false, expectedHash = req.argsHash, source = "live_ui"
+                                    )
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("live_approval_deny")
+                            ) {
+                                Text(
+                                    text = when (state.language) {
+                                        AppLanguage.URDU -> "منسوخ"
+                                        AppLanguage.HINDI -> "रद्द करें"
+                                        AppLanguage.ENGLISH -> "Deny"
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    appGraph?.actionApprovalBridge?.resolveDecision(
+                                        req.requestId, approved = true, expectedHash = req.argsHash, source = "live_ui"
+                                    )
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("live_approval_approve")
+                            ) {
+                                Text(
+                                    text = when (state.language) {
+                                        AppLanguage.URDU -> "منظور"
+                                        AppLanguage.HINDI -> "स्वीकार"
+                                        AppLanguage.ENGLISH -> "Approve"
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -975,6 +1071,13 @@ fun LiveScreen(
                 showHandsFreeFallback = false
                 onRunVoicePrompt(prompt)
             }
+        )
+    }
+
+    if (showDebugLogSheet) {
+        com.salik.agent.ui.components.LiveAutomationDebugSheet(
+            language = state.language,
+            onDismiss = { showDebugLogSheet = false }
         )
     }
 }

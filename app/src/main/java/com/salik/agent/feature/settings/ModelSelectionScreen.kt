@@ -28,12 +28,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.salik.agent.data.model.AppLanguage
 import com.salik.agent.ui.theme.Responsive360Container
 
 data class ModelOption(
@@ -47,7 +51,7 @@ data class ModelOption(
 
 /**
  * Dedicated single-purpose Model Selection screen (Cloud + Local On-Device).
- * Never nests the full Settings list inside this screen.
+ * Localized to Urdu RTL, Hindi (Devanagari), and English.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,78 +60,100 @@ fun ModelSelectionScreen(
     localModels: List<ModelOption>,
     selectedModelId: String,
     onSelectModel: (ModelOption) -> Unit,
-    onBack: () -> Unit = {}
+    onBack: () -> Unit = {},
+    language: AppLanguage = AppLanguage.ENGLISH
 ) {
-    Scaffold(
-        containerColor = Color.Transparent,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Model Selection",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("model_selection_back")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
+    val layoutDir = if (language == AppLanguage.URDU) LayoutDirection.Rtl else LayoutDirection.Ltr
+    val title = when (language) {
+        AppLanguage.URDU -> "ماڈل کا انتخاب"
+        AppLanguage.HINDI -> "मॉडल चयन"
+        AppLanguage.ENGLISH -> "Model Selection"
+    }
+    val cloudHeading = when (language) {
+        AppLanguage.URDU -> "کلاؤڈ ماڈلز"
+        AppLanguage.HINDI -> "क्लाउड मॉडल"
+        AppLanguage.ENGLISH -> "Cloud Models"
+    }
+    val localHeading = when (language) {
+        AppLanguage.URDU -> "آن ڈیوائس (آف لائن) ماڈلز"
+        AppLanguage.HINDI -> "ऑन-डिवाइस (ऑफ़लाइन) मॉडल"
+        AppLanguage.ENGLISH -> "On-Device (Offline) Models"
+    }
+
+    CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = title,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("model_selection_back")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back"
+                            )
+                        }
+                    }
+                )
+            }
+        ) { padding ->
+            Responsive360Container(modifier = Modifier.padding(padding)) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("model_selection_screen"),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item {
+                        Text(
+                            text = cloudHeading,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(vertical = 4.dp)
                         )
                     }
-                }
-            )
-        }
-    ) { padding ->
-        Responsive360Container(modifier = Modifier.padding(padding)) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("model_selection_screen"),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                item {
-                    Text(
-                        text = "Cloud Models",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(vertical = 4.dp)
-                    )
-                }
-                items(cloudModels, key = { it.id }) { model ->
-                    ModelSelectionRow(
-                        model = model,
-                        selected = model.id == selectedModelId,
-                        onSelect = onSelectModel
-                    )
-                }
-                item {
-                    Spacer(Modifier.height(8.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "On-Device (Offline) Models",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(vertical = 4.dp)
-                    )
-                }
-                items(localModels, key = { it.id }) { model ->
-                    ModelSelectionRow(
-                        model = model,
-                        selected = model.id == selectedModelId,
-                        onSelect = onSelectModel
-                    )
-                }
-                item {
-                    Spacer(Modifier.height(96.dp))
+                    items(cloudModels, key = { it.id }) { model ->
+                        ModelSelectionRow(
+                            model = model,
+                            selected = model.id == selectedModelId,
+                            language = language,
+                            onSelect = onSelectModel
+                        )
+                    }
+                    item {
+                        Spacer(Modifier.height(8.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = localHeading,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    }
+                    items(localModels, key = { it.id }) { model ->
+                        ModelSelectionRow(
+                            model = model,
+                            selected = model.id == selectedModelId,
+                            language = language,
+                            onSelect = onSelectModel
+                        )
+                    }
+                    item {
+                        Spacer(Modifier.height(96.dp))
+                    }
                 }
             }
         }
@@ -138,6 +164,7 @@ fun ModelSelectionScreen(
 private fun ModelSelectionRow(
     model: ModelOption,
     selected: Boolean,
+    language: AppLanguage,
     onSelect: (ModelOption) -> Unit
 ) {
     Surface(
@@ -162,10 +189,26 @@ private fun ModelSelectionRow(
             },
             supportingContent = {
                 val statusLabel = when {
-                    model.isLocal && !model.isInstalled -> "Not downloaded · Download in AI Models"
-                    model.isLocal -> "Installed · Offline ready"
-                    model.supportsLive -> "Cloud · Live Voice Supported"
-                    else -> "Cloud"
+                    model.isLocal && !model.isInstalled -> when (language) {
+                        AppLanguage.URDU -> "ڈاؤن لوڈ نہیں ہوا · AI ماڈلز میں ڈاؤن لوڈ کریں"
+                        AppLanguage.HINDI -> "डाउनलोड नहीं हुआ · AI मॉडल में डाउनलोड करें"
+                        AppLanguage.ENGLISH -> "Not downloaded · Download in AI Models"
+                    }
+                    model.isLocal -> when (language) {
+                        AppLanguage.URDU -> "انسٹال شدہ · آف لائن دستیاب"
+                        AppLanguage.HINDI -> "इंस्टॉल किया गया · ऑफ़लाइन तैयार"
+                        AppLanguage.ENGLISH -> "Installed · Offline ready"
+                    }
+                    model.supportsLive -> when (language) {
+                        AppLanguage.URDU -> "کلاؤڈ · لائیو وائس سپورٹڈ"
+                        AppLanguage.HINDI -> "क्लाउड · लाइव वॉइस समर्थित"
+                        AppLanguage.ENGLISH -> "Cloud · Live Voice Supported"
+                    }
+                    else -> when (language) {
+                        AppLanguage.URDU -> "کلاؤڈ"
+                        AppLanguage.HINDI -> "क्लाउड"
+                        AppLanguage.ENGLISH -> "Cloud"
+                    }
                 }
                 Column {
                     Text(

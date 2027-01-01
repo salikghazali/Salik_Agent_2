@@ -26,10 +26,13 @@ class UniversalAgentExecutor(
 ) {
     suspend fun runCommand(raw: String): String {
         val tools = CommandRouter.route(raw)
+        AutomationDebugLog.automation("Router", "Plan (${tools.size} step(s)) for: ${raw.take(80)}")
         val log = StringBuilder()
         for (tool in tools.take(MAX_STEPS)) {
             val res = executeWithRetry(tool)
-            log.appendLine("${tool::class.simpleName}: ${if (res.ok) "OK" else "FAIL"} — ${res.message}")
+            val status = if (res.ok) "OK" else "FAIL"
+            AutomationDebugLog.automation(tool::class.simpleName ?: "Tool", "$status — ${res.message}")
+            log.appendLine("${tool::class.simpleName}: $status — ${res.message}")
             if (!res.ok) break
         }
         return log.toString().trim()
@@ -40,7 +43,10 @@ class UniversalAgentExecutor(
         repeat(attempts) { idx ->
             last = execute(tool)
             if (last.ok || last.requiresApproval) return last
-            if (idx < attempts - 1) delay(700L)
+            if (idx < attempts - 1) {
+                AutomationDebugLog.automation("Retry", "Retrying ${tool::class.simpleName} after: ${last.message}")
+                delay(700L)
+            }
         }
         return last
     }
