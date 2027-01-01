@@ -74,6 +74,8 @@ class AgentRepository(
     suspend fun getApproval(approvalId: String): ApprovalRequestEntity? =
         agentDao.getApproval(approvalId)
 
+    suspend fun getActiveOrWaitingTasks(): List<AgentTaskEntity> = agentDao.getActiveOrWaitingTasks()
+
     suspend fun decideApproval(approvalId: String, approved: Boolean): Boolean {
         val updated = agentDao.decideApproval(
             approvalId = approvalId,
@@ -81,6 +83,24 @@ class AgentRepository(
             decidedAtMs = System.currentTimeMillis()
         )
         return updated == 1
+    }
+
+    suspend fun expireApproval(approvalId: String): Boolean {
+        return agentDao.expireApproval(
+            approvalId = approvalId,
+            decidedAtMs = System.currentTimeMillis()
+        ) == 1
+    }
+
+    suspend fun cancelPendingApprovalsForTask(taskId: String): Int {
+        return agentDao.cancelPendingApprovalsForTask(
+            taskId = taskId,
+            decidedAtMs = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun cancelAllPendingApprovals(): Int {
+        return agentDao.cancelAllPendingApprovals(decidedAtMs = System.currentTimeMillis())
     }
 
     suspend fun recordAudit(

@@ -162,6 +162,44 @@ class AgentRuntime(
         scope.launch {
             val approval = agentRepository.getApproval(approvalId) ?: return@launch
             if (approval.status != "PENDING") return@launch
+
+            // Enforce 15-minute approval expiry before approving or executing anything
+            val ageMs = System.currentTimeMillis() - approval.createdAtMs
+            if (ageMs > APPROVAL_TTL_MS) {
+                if (!agentRepository.expireApproval(approvalId)) return@launch
+                val expiredTask = agentRepository.getTask(approval.taskId)
+                val reason = "Approval expired after ${APPROVAL_TTL_MS / 60_000L} minutes. Action was not executed."
+                agentRepository.recordAudit(
+                    taskId = approval.taskId,
+                    toolName = approval.toolName,
+                    riskTier = RiskTier.HIGH_APPROVAL,
+                    decision = "EXPIRED",
+                    targetSummary = approval.targetSummary,
+                    rawArgs = approval.argsJson,
+                    rawResult = reason
+                )
+                if (expiredTask != null) {
+                    agentRepository.recordStep(
+                        taskId = expiredTask.id,
+                        stepIndex = expiredTask.stepsUsed + 1,
+                        phase = "APPROVAL",
+                        toolName = approval.toolName,
+                        inputSummary = approval.targetSummary,
+                        outputSummary = reason,
+                        status = TaskStatus.TIMED_OUT
+                    )
+                    agentRepository.upsertTask(
+                        expiredTask.copy(
+                            status = TaskStatus.TIMED_OUT.name,
+                            finalSummary = reason,
+                            lastError = reason,
+                            stepsUsed = expiredTask.stepsUsed + 1
+                        )
+                    )
+                }
+                return@launch
+            }
+
             // Atomic compare-and-set prevents double approval / concurrent execution races
             if (!agentRepository.decideApproval(approvalId, approved)) return@launch
 
@@ -299,6 +337,45 @@ class AgentRuntime(
         }
     }
 
+    fun cancelTask(taskId: String) {
+        activeJobs.remove(taskId)?.cancel()
+        refreshRunningFlag()
+        scope.launch {
+            withContext(NonCancellable) {
+                agentRepository.cancelPendingApprovalsForTask(taskId)
+                val task = agentRepository.getTask(taskId) ?: return@withContext
+                if (task.status == TaskStatus.RUNNING.name || task.status == TaskStatus.WAITING_APPROVAL.name) {
+                    val msg = "Cancelled by owner."
+                    agentRepository.upsertTask(
+                        task.copy(
+                            status = TaskStatus.CANCELLED.name,
+                            finalSummary = msg,
+                            lastError = msg
+                        )
+                    )
+                    agentRepository.recordStep(
+                        taskId = task.id,
+                        stepIndex = task.stepsUsed + 1,
+                        phase = "FINAL",
+                        toolName = "",
+                        inputSummary = "CANCEL",
+                        outputSummary = msg,
+                        status = TaskStatus.CANCELLED
+                    )
+                    agentRepository.recordAudit(
+                        taskId = task.id,
+                        toolName = "agent_runtime",
+                        riskTier = RiskTier.LOW_READ,
+                        decision = "CANCELLED",
+                        targetSummary = task.goal.take(120),
+                        rawArgs = "{}",
+                        rawResult = msg
+                    )
+                }
+            }
+        }
+    }
+
     fun cancelAllJobs() {
         val keys = activeJobs.keys.toList()
         keys.forEach { taskId ->
@@ -306,23 +383,66 @@ class AgentRuntime(
         }
         refreshRunningFlag()
         scope.launch {
-            agentRepository.getRunningTasks().forEach { task ->
-                agentRepository.upsertTask(
-                    task.copy(
-                        status = TaskStatus.CANCELLED.name,
-                        finalSummary = "Cancelled by owner STOP button.",
-                        lastError = "Cancelled by owner STOP button."
+            withContext(NonCancellable) {
+                agentRepository.cancelAllPendingApprovals()
+                agentRepository.getActiveOrWaitingTasks().forEach { task ->
+                    agentRepository.upsertTask(
+                        task.copy(
+                            status = TaskStatus.CANCELLED.name,
+                            finalSummary = "Cancelled by owner STOP button.",
+                            lastError = "Cancelled by owner STOP button."
+                        )
                     )
-                )
-                agentRepository.recordStep(
-                    taskId = task.id,
-                    stepIndex = task.stepsUsed + 1,
-                    phase = "FINAL",
-                    toolName = "",
-                    inputSummary = "STOP",
-                    outputSummary = "All agent jobs cancelled immediately by owner.",
-                    status = TaskStatus.CANCELLED
-                )
+                    agentRepository.recordStep(
+                        taskId = task.id,
+                        stepIndex = task.stepsUsed + 1,
+                        phase = "FINAL",
+                        toolName = "",
+                        inputSummary = "STOP",
+                        outputSummary = "All agent jobs and pending approvals cancelled immediately by owner.",
+                        status = TaskStatus.CANCELLED
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Reconciles orphaned RUNNING tasks left behind after process death or force-stop.
+     * Never retries external side effects automatically.
+     */
+    fun reconcileInterruptedTasksOnStartup() {
+        scope.launch {
+            val runningTasks = agentRepository.getRunningTasks()
+            runningTasks.forEach { task ->
+                if (!activeJobs.containsKey(task.id)) {
+                    val reason = "Interrupted when app restarted — no external action was retried."
+                    agentRepository.upsertTask(
+                        task.copy(
+                            status = TaskStatus.FAILED.name,
+                            finalSummary = reason,
+                            lastError = reason
+                        )
+                    )
+                    agentRepository.recordStep(
+                        taskId = task.id,
+                        stepIndex = task.stepsUsed + 1,
+                        phase = "FINAL",
+                        toolName = "",
+                        inputSummary = "STARTUP_RECONCILE",
+                        outputSummary = reason,
+                        status = TaskStatus.FAILED
+                    )
+                    agentRepository.recordAudit(
+                        taskId = task.id,
+                        toolName = "agent_runtime",
+                        riskTier = RiskTier.LOW_READ,
+                        decision = "INTERRUPTED",
+                        targetSummary = task.goal.take(120),
+                        rawArgs = "{}",
+                        rawResult = reason
+                    )
+                }
             }
         }
     }
@@ -675,6 +795,7 @@ class AgentRuntime(
     }
 
     companion object {
+        const val APPROVAL_TTL_MS = 15 * 60 * 1000L
         private const val DEFAULT_TOOL_TIMEOUT_MS = 30_000L
         private const val SYSTEM_PROMPT =
             "You are Salik, an autonomous personal Android AI agent. Understand Urdu, Roman Urdu, Hindi, and English. " +

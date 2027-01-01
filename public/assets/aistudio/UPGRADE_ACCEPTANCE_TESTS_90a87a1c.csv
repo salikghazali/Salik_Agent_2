@@ -1,0 +1,26 @@
+ID,Scenario,Expected result,Priority
+MOB-001,WhatsApp Search control missing,Abort; do not type into any editable field,P0
+MOB-002,WhatsApp Search tap rejected,Abort; no recipient text entered,P0
+MOB-003,Search field not semantically identifiable,Ask user to open Search manually; no arbitrary typing,P0
+MOB-004,Duplicate matching contacts,Ask user to disambiguate; no send,P0
+MOB-005,Contact tap rejected,Do not claim chat opened,P0
+MOB-006,Foreground package changes during workflow,Abort and refresh context,P0
+MOB-007,Composer exact text not readable,Do not request send approval / do not send,P0
+MOB-008,Chat changes while approval pending,Invalidate approval,P0
+MOB-009,Message changes after approval,Invalidate approval,P0
+MOB-010,Two concurrent approval taps,Only one approval claim and one execution,P0
+MOB-011,Malformed approval args JSON,Fail closed; no tool execution,P0
+AGT-001,Task cancelled during hanging provider call,Call cancelled; DB terminal state CANCELLED,P0
+AGT-002,Process death during task,Reconcile state; no duplicate external side effect,P0
+AGT-003,Duplicate tool registration,Startup/registry validation fails with clear diagnostic,P1
+AGT-004,Model returns unknown tool,Reject safely and audit,P1
+API-001,Provider returns 429,Honor Retry-After; bounded backoff,P1
+API-002,Provider returns malformed SSE/JSON,Typed failure; no crash or false success,P1
+WEB-001,DNS changes from public to private,Block at connection time,P0
+DASH-001,Accessibility permission revoked while dashboard open,Live status updates without reopening screen,P1
+DASH-002,No active tasks/logs,Meaningful empty state; no fabricated counts,P2
+UI-001,360dp width and large font,No clipped controls or overflow,P1
+UI-002,Urdu RTL/Hindi/English,"Correct direction, strings, semantics and navigation",P1
+DB-001,Upgrade from every supported Room schema,All migrations preserve data,P0
+SEC-001,Cross-project memory lookup,No data leakage,P0
+SEC-002,Secrets in diagnostics export,Keys/tokens redacted,P0

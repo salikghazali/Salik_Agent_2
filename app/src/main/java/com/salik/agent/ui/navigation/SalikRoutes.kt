@@ -124,6 +124,66 @@ enum class SalikDestination(
         selectedIcon = Icons.Filled.GridView,
         unselectedIcon = Icons.Outlined.GridView,
         testTag = "nav_finance"
+    ),
+    APPROVALS(
+        route = "salik_approvals",
+        selectedIcon = Icons.Filled.Checklist,
+        unselectedIcon = Icons.Outlined.Checklist,
+        testTag = "nav_approvals"
+    ),
+    BLUEPRINT_DASHBOARD(
+        route = "salik_blueprint_dashboard",
+        selectedIcon = Icons.Filled.GridView,
+        unselectedIcon = Icons.Outlined.GridView,
+        testTag = "nav_blueprint_dashboard"
+    ),
+    MAIL_CONNECTOR(
+        route = "salik_mail_connector",
+        selectedIcon = Icons.Filled.GridView,
+        unselectedIcon = Icons.Outlined.GridView,
+        testTag = "nav_mail_connector"
+    ),
+    CALENDAR(
+        route = "salik_calendar",
+        selectedIcon = Icons.Filled.GridView,
+        unselectedIcon = Icons.Outlined.GridView,
+        testTag = "nav_calendar"
+    ),
+    DAILY_TASKS(
+        route = "salik_daily_tasks",
+        selectedIcon = Icons.Filled.Checklist,
+        unselectedIcon = Icons.Outlined.Checklist,
+        testTag = "nav_daily_tasks"
+    ),
+    VOICE_NOTES(
+        route = "salik_voice_notes",
+        selectedIcon = Icons.Filled.GraphicEq,
+        unselectedIcon = Icons.Outlined.GraphicEq,
+        testTag = "nav_voice_notes"
+    ),
+    TRAVEL_PLANS(
+        route = "salik_travel_plans",
+        selectedIcon = Icons.Filled.Explore,
+        unselectedIcon = Icons.Outlined.Explore,
+        testTag = "nav_travel_plans"
+    ),
+    CUSTOM_NEWS(
+        route = "salik_custom_news",
+        selectedIcon = Icons.Filled.GridView,
+        unselectedIcon = Icons.Outlined.GridView,
+        testTag = "nav_custom_news"
+    ),
+    SPORTS_UPDATES(
+        route = "salik_sports_updates",
+        selectedIcon = Icons.Filled.GridView,
+        unselectedIcon = Icons.Outlined.GridView,
+        testTag = "nav_sports_updates"
+    ),
+    ARTIST_UPDATES(
+        route = "salik_artist_updates",
+        selectedIcon = Icons.Filled.GridView,
+        unselectedIcon = Icons.Outlined.GridView,
+        testTag = "nav_artist_updates"
     );
 
     fun label(strings: SalikStrings): String = when (this) {
@@ -137,11 +197,21 @@ enum class SalikDestination(
         TASKS -> strings.navTasks
         SETTINGS -> strings.navSettings
         TOOLS -> strings.navTools
-        TELEGRAM -> "Telegram"
-        KEY_VAULT -> "API Key Vault"
-        VOICE_VISUALIZER -> "Voice Visualizer"
-        SERVICES -> "AI Services"
-        FINANCE -> "Finance"
+        TELEGRAM -> strings.v110.navTelegram
+        KEY_VAULT -> strings.v110.navKeyVault
+        VOICE_VISUALIZER -> strings.v110.navVoiceVisualizer
+        SERVICES -> strings.v110.navServices
+        FINANCE -> strings.v110.navFinance
+        APPROVALS -> strings.v110.navApprovals
+        BLUEPRINT_DASHBOARD -> "Dashboard"
+        MAIL_CONNECTOR -> "Mail Connector"
+        CALENDAR -> "Calendar"
+        DAILY_TASKS -> "Daily Tasks"
+        VOICE_NOTES -> "Voice Notes"
+        TRAVEL_PLANS -> "Travel Plans"
+        CUSTOM_NEWS -> "Custom News"
+        SPORTS_UPDATES -> "Sports Updates"
+        ARTIST_UPDATES -> "Artist Updates"
     }
 
     companion object {

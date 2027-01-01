@@ -44,7 +44,8 @@ import com.salik.agent.ui.i18n.LocalSalikStrings
 @Composable
 fun TasksScreen(
     viewModel: TasksViewModel,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenApprovals: () -> Unit = {}
 ) {
     val strings = LocalSalikStrings.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -145,11 +146,26 @@ fun TasksScreen(
             // Pending approvals section
             if (state.pendingApprovals.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = strings.tasksApprovalsHeader,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.tasksApprovalsHeader,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = onOpenApprovals,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("tasks_open_approvals_button")
+                        ) {
+                            Text(strings.v110.approvalsOpenButton)
+                        }
+                    }
                     state.pendingApprovals.forEach { approval ->
                         ApprovalRequestCard(
                             approval = approval,

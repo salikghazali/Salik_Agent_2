@@ -72,7 +72,8 @@ fun BotRoomScreen(
     onOpenTasks: () -> Unit,
     onOpenTools: () -> Unit,
     onOpenTelegram: () -> Unit = onOpenSettings,
-    onOpenServices: () -> Unit = onOpenSettings
+    onOpenServices: () -> Unit = onOpenSettings,
+    onOpenDashboard: () -> Unit = onOpenTasks
 ) {
     val context = LocalContext.current
     val appGraph = (context.applicationContext as SalikApp).appGraph
@@ -302,6 +303,8 @@ fun BotRoomScreen(
                 RoomRow("Tool Management", "${appGraph.toolRegistry.listAll().size} tools", onOpenTools)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 RoomRow("Telegram Bot", "Remote Control", onOpenTelegram)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                RoomRow("System Dashboard", "12 sections", onOpenDashboard)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 RoomRow("All Settings", "3 Languages", onOpenSettings)
             }

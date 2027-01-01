@@ -1,0 +1,1075 @@
+ROLE: You are a Senior Android Jetpack Compose UI/UX & Agent Systems Engineer.
+
+PROJECT: "FoneClaw / Salik Agent" — an Android AI Agent app with dark theme, pill-shaped top bars, central cute mascot in bottom nav, periwinkle (#8C9EFF) action buttons, and plugin modules.
+REFERENCE SCREENSHOTS ATTACHED: Travel plans, Artist updates, Plugin Store, Mail connector, Calendar, Custom News, Daily tasks, Voice Notes.
+BLUEPRINT PDF RULES: 9 Phases, 20 DB tables, 15 Settings categories, 12 Dashboard sections, 15 Security/Task gates.
+
+NON-NEGOTIABLE RULES:
+1. [DO NOT TOUCH] Existing working features, ViewModels, Repositories, Room tables must remain intact. All new UI/features must be additive.
+2. Visual style MUST match attached screenshots: 
+◦ Background: #0E1116 / #12141A
+◦ Surface cards: #1A1D24 with 16dp rounded corners
+◦ Primary accent/buttons: #8C9EFF (periwinkle), text on accent: #10131A
+◦ Top bar: circular back button, center pill title, right pill cluster (+ / search / bell / mute)
+◦ Bottom bar: pill container with 2 context tabs + center circular mascot button (opens Ask FoneClaw / agent chat)
+3. SETTINGS FIX: 
+◦ Single Settings entry only. 15 categories: GENERAL, AI_MODELS_PROVIDERS, API_KEYS_VAULT, VOICE_AUDIO, MOBILE_CONTROL, AGENTS_TEAMS, SKILLS_PERMISSIONS, MEMORY_PERSONALIZATION, AUTOMATIONS_SCHEDULES, INTEGRATIONS, WORKSPACE_FILES, SECURITY_PRIVACY, NOTIFICATIONS, BACKUP_RESTORE, DIAGNOSTICS_ABOUT.
+◦ Route: settings_home -> settings/{categoryKey}. Clicking General shows ONLY General; scrolling never reveals Models or API Keys. Each category has its own ValidationRepository.
+4. HOME / FRONT PAGE PROGRESSIVE DISCLOSURE: 
+◦ Default visible on Home: Greeting, Agent online status, Active Task real progress (from verified TaskSteps only, no fake 90%), Pending Approvals count, Ask FoneClaw input, and Enabled Plugin quick cards.
+◦ Hidden by default (toggleable ONLY via Settings -> General / Workspace & Files / Dashboard Widgets):
+showModelMonitor, showPhoneMonitor, showAgentTeams, showResearchCenter, showAutomations, showActivityLogs, showDiagnostics, showUsageMetrics, showSystemMetrics.
+◦ Store toggles in DataStore. When enabled in Settings, widget appears on Home immediately via StateFlow.
+5. SCREEN-BY-SCREEN FUNCTIONAL SPECS:
+
+A) MAIL CONNECTOR / MAIL SUMMARY:
+• Empty state: "Add your first mailbox" + [Add mailbox] button + bottom "Ask FoneClaw" pill.
+• Configured state: 
+◦ Side drawer / collapsible left panel listing: Mailboxes, Inbox folders, Unread count, Flagged, Scheduled mail tasks, Recent send approvals.
+◦ Main area tabs: "Mail summary" | "Message details".
+◦ Each mail item shows sender, subject, summary, timestamp, unread dot.
+◦ Inline "Ask FoneClaw" bar on Mail screen: user can ask "اس میل کا خلاصہ نکالو", "جواب لکھو", "کیا کوئی اہم میل ہے؟", "کون سی میل انریڈ ہے؟". Agent reads selected/all mailbox context, answers, and if drafting/sending a reply -> must create Pending Approval + Evidence before Send (Security Gate).
+◦ Bottom bar: Mail summary | Mascot | Message details.
+
+B) CALENDAR:
+• Top: back, "Calendar", settings/sliders icon, bell.
+• Sub-header: "All categories v" dropdown + [+ Add event] pill.
+• Category legend: Work, Personal, Family, Other (color dots).
+• Month grid Sun–Sat, tap any date to select; prev/next month arrows + swipe left/right to change month/date; "Jan" watermark style.
+• Tapping date shows day's events/tasks below or opens day sheet; [+ Add event] opens form (title, date, time, category, reminder, optional AI Agent automation).
+• Bottom bar toggle: Month | Mascot | Week.
+• Creating an event with notification/invite schedules WorkManager reminder; external actions require approval.
+
+C) DAILY TASKS:
+• Top: back, "Daily tasks", +, search, bell.
+• Horizontal 7-day strip (S M T W T F S) with highlighted selected date; arrows/swipe/date-picker to move forward/backward; weekends tinted.
+• "No matching tasks" empty state + ability to add task via + or floating button.
+• Bottom bar: Daily tasks | Mascot | Unscheduled to-dos.
+• Checking a task updates Room TaskStep/Task status and real progress; agent actions inside a task obey Pause/Stop/Approval rules.
+
+D) VOICE NOTES:
+• Top: back, "Voice Notes", search, send/share, bell.
+• Segmented tabs: Recordings | Collections.
+• Empty state: "No voice notes yet".
+• Bottom: [New Recording] outlined pill + [Ask FoneClaw] accent pill with mascot avatar.
+• Recording uses MediaRecorder/AudioRecord; save to Room + file; Ask FoneClaw transcribes/summarizes/searches recordings; destructive/share actions require confirmation.
+
+E) TRAVEL PLANS:
+• Top: back, "Travel plans", +, bell.
+• Empty state: map icon, "Your trips will appear here", "Use + at the top to start planning a trip".
+• Bottom: Ask FoneClaw pill.
+◦ opens editable day-by-day travel plan (dates, destinations, preparation checklist, reservations), linked to WorkspaceFiles & Tasks.
+
+F) PLUGIN STORE:
+• Top: "Plugin Store", search, bell.
+• Filter chips: All, Favorites, Productivity, Entertainment + Filter icon.
+• Section header e.g., "Entertainment — 4 plugins More >".
+• Grid 2x2 cards: Custom News, Sports updates, Artist updates, Travel plans. Each card: icon, title, description, "Scheduled tasks" label, Free badge, Save/Saved star toggle.
+• Tapping card opens detail + Install/Enable toggle. Enabling plugin registers its Skill, adds its scheduled task automation, and optionally exposes its widget on Home (respecting settings).
+• Bottom bar: chat icon, lightbulb, Plugin Store (selected), mascot.
+
+G) UPDATES FEEDS (Artist updates / Custom News / Sports updates):
+• Top: back, title, mute icon, search, bell.
+• Tabs: All | Read | Unread + "Mark all as read".
+• Empty state: "No updates yet" + [Add task] pill to create scheduled fetch task.
+• Lists updates fetched by WorkManager; supports read/unread state and Ask FoneClaw about feed items.
+• Bottom bar: Feed name | Mascot | My news.
+
+H) GLOBAL ASK FONECLAW / MASCOT:
+• Center bottom mascot opens global Agent chat bottom sheet.
+• Context-aware: on Mail asks about mail, on Calendar can create/move events, on Voice can summarize notes, on Travel can edit plan.
+• All external/mutating actions go through SafeTaskOrchestrator (Approval hash, idempotency, Evidence, Cancel, 429 retry, DNS/path guards).
+package com.salik.agent.ui.theme
+
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+
+object FcColors {
+val Bg = Color(0xFF0E1116)
+val Surface = Color(0xFF1A1D24)
+val SurfaceVariant = Color(0xFF232730)
+val Accent = Color(0xFF8C9EFF)
+val OnAccent = Color(0xFF10131A)
+val TextPrimary = Color(0xFFF2F4F8)
+val TextSecondary = Color(0xFFA8B0BD)
+val Green = Color(0xFF4CD964)
+val Red = Color(0xFFFF5E57)
+val Amber = Color(0xFFFFC857)
+val Cyan = Color(0xFF5CE1E6)
+}
+
+private val FcDarkColors = darkColorScheme(
+primary = FcColors.Accent,
+onPrimary = FcColors.OnAccent,
+background = FcColors.Bg,
+surface = FcColors.Surface,
+surfaceVariant = FcColors.SurfaceVariant,
+onBackground = FcColors.TextPrimary,
+onSurface = FcColors.TextPrimary,
+onSurfaceVariant = FcColors.TextSecondary,
+error = FcColors.Red
+)
+
+@Composable
+fun FoneClawTheme(content: @Composable () -> Unit) {
+MaterialTheme(
+colorScheme = FcDarkColors,
+shapes = Shapes(
+small = RoundedCornerShape(10.dp),
+medium = RoundedCornerShape(16.dp),
+large = RoundedCornerShape(24.dp)
+),
+content = content
+)
+}
+package com.salik.agent.feature.home
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.homeWidgetDataStore by preferencesDataStore(name = "home_widgets_prefs")
+
+enum class HomeWidgetType(val key: String, val titleUr: String) {
+MODEL_MONITOR("w_model_monitor", "ماڈل مانیٹر"),
+PHONE_MONITOR("w_phone_monitor", "فون مانیٹر"),
+AGENT_TEAMS("w_agent_teams", "ایجنت ٹیمیں"),
+RESEARCH_CENTER("w_research", "ریسرچ سینٹر"),
+AUTOMATION_CENTER("w_automation", "آٹومیشن سینٹر"),
+ACTIVITY_LOGS("w_activity_logs", "ایکٹیویٹی لاگز"),
+DIAGNOSTICS("w_diagnostics", "ڈائیگناسٹکس"),
+USAGE_METRICS("w_usage", "یوسیج میٹرکس"),
+WORKSPACE_WIDGET("w_workspace", "ورک اسپیس")
+}
+
+class HomeWidgetPreferences(private val context: Context) {
+
+// ڈیفالٹ: تمام ایڈوانس widgets بند — صرف بنیادی ہوم شو ہوگا
+val enabledWidgets: Flow<Set<HomeWidgetType>> =
+context.homeWidgetDataStore.data.map { prefs ->
+HomeWidgetType.entries.filter { prefs[booleanPreferencesKey(it.key)] == true }.toSet()
+}
+
+suspend fun setWidgetEnabled(type: HomeWidgetType, enabled: Boolean) {
+context.homeWidgetDataStore.edit { prefs ->
+prefs[booleanPreferencesKey(type.key)] = enabled
+}
+}
+}
+
+package com.salik.agent.feature.home
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.salik.agent.ui.theme.FcColors
+
+data class HomePluginShortcut(val id: String, val title: String, val icon: String, val route: String)
+
+@Composable
+fun HomeScreen(
+agentOnline: Boolean,
+currentTaskTitle: String?,
+realProgressPercent: Int, // Verified steps سے
+pendingApprovalsCount: Int,
+enabledWidgets: Set<HomeWidgetType>,
+pluginShortcuts: List<HomePluginShortcut>,
+onAskFoneClaw: () -> Unit,
+onOpenApprovals: () -> Unit,
+onOpenPlugin: (String) -> Unit,
+renderAdvancedWidget: @Composable (HomeWidgetType) -> Unit
+) {
+LazyColumn(
+modifier = Modifier.fillMaxSize().background(FcColors.Bg).padding(16.dp),
+verticalArrangement = Arrangement.spacedBy(14.dp)
+) {
+// 1. Greeting + Status
+item {
+Text("FoneClaw Agent", color = FcColors.TextPrimary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.headlineSmall)
+Text(
+if (agentOnline) "● Online — تیار ہے" else "○ Offline",
+color = if (agentOnline) FcColors.Green else FcColors.TextSecondary
+)
+}
+
+// 2. Active Task Real Progress (صرف Verified Steps)
+if (currentTaskTitle != null) {
+item {
+Card(colors = CardDefaults.cardColors(containerColor = FcColors.Surface)) {
+Column(Modifier.padding(14.dp)) {
+Text("Current Task", color = FcColors.TextSecondary, style = MaterialTheme.typography.labelMedium)
+Text(currentTaskTitle, color = FcColors.TextPrimary, fontWeight = FontWeight.SemiBold)
+Spacer(Modifier.height(8.dp))
+LinearProgressIndicator(
+progress = { realProgressPercent / 100f },
+modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)),
+color = FcColors.Accent,
+trackColor = FcColors.SurfaceVariant
+)
+Text("$`realProgressPercent% (مکمل شدہ مراحل)", color = FcColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+}
+}
+}
+}
+
+// 3. Pending Approvals Banner
+if (pendingApprovalsCount > 0) {
+item {
+Card(
+colors = CardDefaults.cardColors(containerColor = FcColors.SurfaceVariant),
+modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenApprovals)
+) {
+Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+Text("⚠️ `$pendingApprovalsCount کام آپ کی اجازت کے منتظر ہیں", color = FcColors.Amber, modifier = Modifier.weight(1f))
+Text("دیکھیں →", color = FcColors.Accent)
+}
+}
+}
+}
+
+// 4. Ask FoneClaw Pill
+item {
+Button(
+onClick = onAskFoneClaw,
+shape = RoundedCornerShape(24.dp),
+colors = ButtonDefaults.buttonColors(containerColor = FcColors.Accent, contentColor = FcColors.OnAccent),
+modifier = Modifier.fillMaxWidth().height(52.dp)
+) {
+Text("Ask FoneClaw — کچھ بھی پوچھیں", fontWeight = FontWeight.Bold)
+}
+}
+
+// 5. Enabled Plugin Shortcuts (صرف انسٹال/آن پلگ انز)
+if (pluginShortcuts.isNotEmpty()) {
+item { Text("آپ کے Plugins", color = FcColors.TextSecondary, style = MaterialTheme.typography.titleSmall) }
+items(pluginShortcuts, key = { it.id }) { plugin ->
+ListItem(
+colors = ListItemDefaults.colors(containerColor = FcColors.Surface),
+headlineContent = { Text(plugin.title, color = FcColors.TextPrimary) },
+modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable { onOpenPlugin(plugin.route) }
+)
+}
+}
+
+// 6. Advanced Widgets — صرف Settings سے Enable ہونے پر
+items(enabledWidgets.toList(), key = { it.key }) { widget ->
+item {
+Card(colors = CardDefaults.cardColors(containerColor = FcColors.Surface)) {
+Column(Modifier.padding(12.dp)) {
+Text(widget.titleUr, color = FcColors.Accent, fontWeight = FontWeight.SemiBold)
+Spacer(Modifier.height(6.dp))
+renderAdvancedWidget(widget)
+}
+}
+}
+}
+}
+}
+package com.salik.agent.ui.shell
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.salik.agent.ui.theme.FcColors
+
+data class BottomTab(val label: String, val route: String, val icon: String)
+
+@Composable
+fun FoneClawShell(
+title: String,
+onBack: (() -> Unit)? = null,
+topActions: @Composable RowScope.() -> Unit = {},
+bottomLeftTab: BottomTab,
+bottomRightTab: BottomTab,
+activeBottomRoute: String,
+onBottomTabClick: (String) -> Unit,
+onMascotClick: () -> Unit,
+content: @Composable () -> Unit
+) {
+Scaffold(
+containerColor = FcColors.Bg,
+topBar = {
+Row(
+modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+verticalAlignment = Alignment.CenterVertically
+) {
+if (onBack != null) {
+FilledIconButton(
+onClick = onBack,
+colors = IconButtonDefaults.filledIconButtonColors(containerColor = FcColors.Surface),
+shape = CircleShape
+) { Text("‹", color = FcColors.TextPrimary) }
+Spacer(Modifier.width(8.dp))
+}
+Box(
+modifier = Modifier.weight(1f).height(42.dp)
+.background(FcColors.Surface, RoundedCornerShape(21.dp)),
+contentAlignment = Alignment.Center
+) {
+Text(title, color = FcColors.TextPrimary, maxLines = 1)
+}
+Spacer(Modifier.width(8.dp))
+Row(verticalAlignment = Alignment.CenterVertically, content = topActions)
+}
+},
+bottomBar = {
+Row(
+modifier = Modifier.fillMaxWidth().padding(12.dp)
+.background(FcColors.Surface, RoundedCornerShape(28.dp))
+.padding(horizontal = 8.dp, vertical = 6.dp),
+verticalAlignment = Alignment.CenterVertically,
+horizontalArrangement = Arrangement.SpaceBetween
+) {
+BottomTabItem(bottomLeftTab, activeBottomRoute == bottomLeftTab.route) { onBottomTabClick(bottomLeftTab.route) }
+// Center Mascot Button
+FilledIconButton(
+onClick = onMascotClick,
+modifier = Modifier.size(54.dp),
+shape = CircleShape,
+colors = IconButtonDefaults.filledIconButtonColors(containerColor = FcColors.Accent)
+) { Text("🦖", style = MaterialTheme.typography.titleLarge) }
+BottomTabItem(bottomRightTab, activeBottomRoute == bottomRightTab.route) { onBottomTabClick(bottomRightTab.route) }
+}
+}
+) { padding ->
+Box(Modifier.fillMaxSize().padding(padding)) { content() }
+}
+}
+
+@Composable
+private fun BottomTabItem(tab: BottomTab, selected: Boolean, onClick: () -> Unit) {
+TextButton(onClick = onClick) {
+Text(
+tab.label,
+color = if (selected) FcColors.Accent else FcColors.TextSecondary
+)
+}
+}
+
+package com.salik.agent.feature.mail
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.salik.agent.ui.theme.FcColors
+
+data class MailAccount(val id: String, val email: String, val provider: String)
+data class MailItem(
+val id: String,
+val accountId: String,
+val from: String,
+val subject: String,
+val summary: String,
+val body: String,
+val timestamp: Long,
+val isRead: Boolean,
+val isFlagged: Boolean = false
+)
+
+@Composable
+fun MailConnectorScreen(
+accounts: List<MailAccount>,
+unreadItems: List<MailItem>,
+allItems: List<MailItem>,
+selectedMail: MailItem?,
+aiAnswer: String?,
+aiLoading: Boolean,
+onAddMailbox: () -> Unit,
+onSelectMail: (MailItem) -> Unit,
+onAskAboutMail: (String) -> Unit,
+onApproveDraftSend: (MailItem, String) -> Unit
+) {
+var question by remember { mutableStateOf("") }
+var showSidebar by remember { mutableStateOf(true) }
+
+Row(Modifier.fillMaxSize().background(FcColors.Bg)) {
+
+// سائیڈ پینل: Mailboxes + Unread/Inbox + Scheduled Mail Tasks
+if (showSidebar && accounts.isNotEmpty()) {
+Column(
+modifier = Modifier.width(150.dp).fillMaxHeight()
+.background(FcColors.Surface).padding(8.dp)
+) {
+Text("Mailboxes", color = FcColors.Accent, style = MaterialTheme.typography.labelLarge)
+accounts.forEach { acc ->
+Text(acc.email, color = FcColors.TextPrimary, maxLines = 1, modifier = Modifier.padding(vertical = 4.dp))
+}
+Spacer(Modifier.height(12.dp))
+Text("Unread ($`{unreadItems.size})", color = FcColors.Amber)
+Text("Inbox", color = FcColors.TextSecondary)
+Text("Scheduled", color = FcColors.TextSecondary)
+Spacer(Modifier.weight(1f))
+TextButton(onClick = { showSidebar = false }) { Text("چھپائیں", color = FcColors.Accent) }
+}
+}
+
+Column(Modifier.weight(1f).padding(12.dp)) {
+if (accounts.isEmpty()) {
+// Empty state جیسا اسکرین شاٹ میں ہے
+Column(
+modifier = Modifier.fillMaxSize(),
+verticalArrangement = Arrangement.Center,
+horizontalAlignment = Alignment.CenterHorizontally
+) {
+Text("✉️+", style = MaterialTheme.typography.displayMedium)
+Spacer(Modifier.height(12.dp))
+Text("Add your first mailbox", color = FcColors.TextPrimary, style = MaterialTheme.typography.titleLarge)
+Spacer(Modifier.height(16.dp))
+Button(
+onClick = onAddMailbox,
+shape = RoundedCornerShape(16.dp),
+colors = ButtonDefaults.buttonColors(containerColor = FcColors.Accent)
+) { Text("Add mailbox", color = FcColors.OnAccent) }
+}
+} else {
+// Mail Summary / Details
+if (!showSidebar) {
+TextButton(onClick = { showSidebar = true }) { Text("☰ Sidebar / Unread", color = FcColors.Accent) }
+}
+
+if (selectedMail != null) {
+Text("Message details", color = FcColors.TextSecondary)
+Text(selectedMail.subject, color = FcColors.TextPrimary, style = MaterialTheme.typography.titleMedium)
+Text("From: `${selectedMail.from}", color = FcColors.TextSecondary)
+Spacer(Modifier.height(8.dp))
+Text(selectedMail.body, color = FcColors.TextPrimary, modifier = Modifier.weight(1f))
+Button(
+onClick = { onApproveDraftSend(selectedMail, "Draft reply for ${selectedMail.subject}") },
+colors = ButtonDefaults.buttonColors(containerColor = FcColors.Accent)
+) { Text("Reply (Approval ضروری)", color = FcColors.OnAccent) }
+} else {
+LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+items(unreadItems.ifEmpty { allItems }, key = { it.id }) { mail ->
+Card(
+colors = CardDefaults.cardColors(containerColor = FcColors.Surface),
+modifier = Modifier.fillMaxWidth().clickable { onSelectMail(mail) }
+) {
+Column(Modifier.padding(12.dp)) {
+Text(mail.from, color = FcColors.Accent, style = MaterialTheme.typography.labelLarge)
+Text(mail.subject, color = FcColors.TextPrimary)
+Text(mail.summary, color = FcColors.TextSecondary, maxLines = 2)
+}
+}
+}
+}
+}
+
+// Ask FoneClaw Mail Q&A Bar (میل کے بارے میں کچھ بھی پوچھیں)
+Spacer(Modifier.height(8.dp))
+Row(verticalAlignment = Alignment.CenterVertically) {
+OutlinedTextField(
+value = question,
+onValueChange = { question = it },
+modifier = Modifier.weight(1f),
+placeholder = { Text("میل کے بارے میں پوچھیں...", color = FcColors.TextSecondary) },
+shape = RoundedCornerShape(20.dp)
+)
+Spacer(Modifier.width(8.dp))
+Button(
+onClick = {
+if (question.isNotBlank()) onAskAboutMail(question)
+},
+shape = RoundedCornerShape(20.dp),
+colors = ButtonDefaults.buttonColors(containerColor = FcColors.Accent)
+) { Text("Ask", color = FcColors.OnAccent) }
+}
+
+if (aiLoading) Text("FoneClaw سوچ رہا ہے...", color = FcColors.TextSecondary)
+aiAnswer?.let { answer ->
+Card(colors = CardDefaults.cardColors(containerColor = FcColors.SurfaceVariant)) {
+Text(answer, color = FcColors.TextPrimary, modifier = Modifier.padding(12.dp))
+}
+}
+}
+}
+}
+}
+package com.salik.agent.feature.calendar
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.salik.agent.ui.theme.FcColors
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
+
+enum class CalendarCategory(val label: String, val color: Color) {
+ALL("All categories", FcColors.TextSecondary),
+WORK("Work", Color(0xFFFF6B6B)),
+PERSONAL("Personal", FcColors.Cyan),
+FAMILY("Family", FcColors.Amber),
+OTHER("Other", Color(0xFF9AA0A6))
+}
+
+data class CalendarEvent(
+val id: String,
+val title: String,
+val date: LocalDate,
+val category: CalendarCategory
+)
+
+@Composable
+fun CalendarScreen(
+events: List<CalendarEvent>,
+onAddEvent: (title: String, date: LocalDate, category: CalendarCategory) -> Unit,
+onSelectDate: (LocalDate) -> Unit
+) {
+var currentMonth by remember { mutableStateOf(YearMonth.now()) }
+var selectedDate by remember { mutableStateOf(LocalDate.now()) }
+var selectedCategory by remember { mutableStateOf(CalendarCategory.ALL) }
+var showAddDialog by remember { mutableStateOf(false) }
+
+Column(Modifier.fillMaxSize().background(FcColors.Bg).padding(12.dp)) {
+
+// Header: Category dropdown + Add event
+Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+Box(Modifier.weight(1f)) {
+var expanded by remember { mutableStateOf(false) }
+TextButton(onClick = { expanded = true }) {
+Text("$`{selectedCategory.label} ▾", color = FcColors.TextPrimary)
+}
+DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+CalendarCategory.entries.forEach { cat ->
+DropdownMenuItem(
+text = { Text(cat.label) },
+onClick = { selectedCategory = cat; expanded = false }
+)
+}
+}
+}
+Button(
+onClick = { showAddDialog = true },
+shape = RoundedCornerShape(16.dp),
+colors = ButtonDefaults.buttonColors(containerColor = FcColors.SurfaceVariant)
+) { Text("+ Add event", color = FcColors.Accent) }
+}
+
+// Legend
+Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+listOf(CalendarCategory.WORK, CalendarCategory.PERSONAL, CalendarCategory.FAMILY, CalendarCategory.OTHER).forEach { cat ->
+Row(verticalAlignment = Alignment.CenterVertically) {
+Box(Modifier.size(8.dp).background(cat.color, CircleShape))
+Spacer(Modifier.width(4.dp))
+Text(cat.label, color = FcColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+}
+}
+}
+
+Spacer(Modifier.height(8.dp))
+
+// Month Navigation (اگلا/پچھلا مہینہ)
+Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+TextButton(onClick = { currentMonth = currentMonth.minusMonths(1) }) { Text("‹ Prev", color = FcColors.Accent) }
+Text(currentMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy")), color = FcColors.TextPrimary)
+TextButton(onClick = { currentMonth = currentMonth.plusMonths(1) }) { Text("Next ›", color = FcColors.Accent) }
+}
+
+// Weekday headers
+Row(Modifier.fillMaxWidth()) {
+listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat").forEach {
+Text(it, modifier = Modifier.weight(1f), textAlign = TextAlign.Center, color = FcColors.TextSecondary, style = MaterialTheme.typography.labelSmall)
+}
+}
+
+// Month Grid
+val firstDay = currentMonth.atDay(1)
+val daysInMonth = currentMonth.lengthOfMonth()
+val leadingEmpty = firstDay.dayOfWeek.value % 7
+val cells = List(leadingEmpty) { null } + (1..daysInMonth).map { currentMonth.atDay(it) }
+
+LazyVerticalGrid(
+columns = GridCells.Fixed(7),
+modifier = Modifier.weight(1f),
+verticalArrangement = Arrangement.spacedBy(4.dp),
+horizontalArrangement = Arrangement.spacedBy(4.dp)
+) {
+items(cells) { date ->
+Box(
+modifier = Modifier.aspectRatio(1f)
+.background(
+if (date == selectedDate) FcColors.Accent.copy(alpha = 0.3f) else FcColors.Surface,
+RoundedCornerShape(8.dp)
+)
+.clickable(enabled = date != null) {
+if (date != null) {
+selectedDate = date
+onSelectDate(date)
+}
+},
+contentAlignment = Alignment.Center
+) {
+if (date != null) {
+Text(date.dayOfMonth.toString(), color = if (date == selectedDate) FcColors.Accent else FcColors.TextPrimary)
+}
+}
+}
+}
+
+// Selected day events
+val dayEvents = events.filter { it.date == selectedDate }
+Text("Events on $selectedDate (${dayEvents.size})", color = FcColors.TextSecondary)
+dayEvents.take(3).forEach { ev ->
+Text("• `${ev.title} [${ev.category.label}]", color = FcColors.TextPrimary)
+}
+}
+
+if (showAddDialog) {
+var title by remember { mutableStateOf("") }
+AlertDialog(
+onDismissRequest = { showAddDialog = false },
+title = { Text("Add Event") },
+text = {
+OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Event title") })
+},
+confirmButton = {
+TextButton(onClick = {
+if (title.isNotBlank()) {
+onAddEvent(title, selectedDate, selectedCategory.takeIf { it != CalendarCategory.ALL } ?: CalendarCategory.OTHER)
+showAddDialog = false
+}
+}) { Text("Save") }
+},
+dismissButton = { TextButton(onClick = { showAddDialog = false }) { Text("Cancel") } }
+)
+}
+}
+package com.salik.agent.feature.tasks
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.salik.agent.ui.theme.FcColors
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+data class DailyTaskItem(val id: String, val title: String, val date: LocalDate?, val completed: Boolean)
+
+@Composable
+fun DailyTasksScreen(
+tasks: List<DailyTaskItem>,
+selectedDate: LocalDate,
+onDateChange: (LocalDate) -> Unit,
+onAddTask: (String, LocalDate?) -> Unit,
+onToggleTask: (DailyTaskItem) -> Unit
+) {
+var showUnscheduled by remember { mutableStateOf(false) }
+var newTaskTitle by remember { mutableStateOf("") }
+
+Column(Modifier.fillMaxSize().background(FcColors.Bg).padding(12.dp)) {
+
+// 7-day strip
+val weekStart = selectedDate.minusDays(selectedDate.dayOfWeek.value % 7)
+val weekDates = (0..6).map { weekStart.plusDays(it.toLong()) }
+
+Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+TextButton(onClick = { onDateChange(selectedDate.minusDays(7)) }) { Text("‹", color = FcColors.Accent) }
+LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
+items(weekDates) { date ->
+val selected = date == selectedDate
+Column(
+modifier = Modifier.padding(4.dp)
+.background(if (selected) FcColors.Accent else FcColors.Surface, RoundedCornerShape(12.dp))
+.clickable { onDateChange(date) }
+.padding(horizontal = 10.dp, vertical = 8.dp),
+horizontalAlignment = Alignment.CenterHorizontally
+) {
+Text(date.format(DateTimeFormatter.ofPattern("E")).take(1), color = if (selected) FcColors.OnAccent else FcColors.TextSecondary, style = MaterialTheme.typography.labelSmall)
+Text(date.dayOfMonth.toString(), color = if (selected) FcColors.OnAccent else FcColors.TextPrimary)
+}
+}
+}
+TextButton(onClick = { onDateChange(selectedDate.plusDays(7)) }) { Text("›", color = FcColors.Accent) }
+}
+
+Spacer(Modifier.height(8.dp))
+
+// Add task input
+Row(verticalAlignment = Alignment.CenterVertically) {
+OutlinedTextField(
+value = newTaskTitle,
+onValueChange = { newTaskTitle = it },
+modifier = Modifier.weight(1f),
+placeholder = { Text("نیا ٹاسک لکھیں...", color = FcColors.TextSecondary) },
+shape = RoundedCornerShape(16.dp)
+)
+Spacer(Modifier.width(8.dp))
+Button(
+onClick = {
+if (newTaskTitle.isNotBlank()) {
+onAddTask(newTaskTitle, if (showUnscheduled) null else selectedDate)
+newTaskTitle = ""
+}
+},
+colors = ButtonDefaults.buttonColors(containerColor = FcColors.Accent)
+) { Text("+", color = FcColors.OnAccent) }
+}
+
+Spacer(Modifier.height(12.dp))
+
+// Matching tasks list
+val visible = tasks.filter { if (showUnscheduled) it.date == null else it.date == selectedDate }
+if (visible.isEmpty()) {
+Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+Text("No matching tasks", color = FcColors.TextSecondary)
+}
+} else {
+visible.forEach { task ->
+ListItem(
+colors = ListItemDefaults.colors(containerColor = FcColors.Surface),
+headlineContent = { Text(task.title, color = FcColors.TextPrimary) },
+leadingContent = {
+Checkbox(checked = task.completed, onCheckedChange = { onToggleTask(task) })
+},
+modifier = Modifier.padding(vertical = 4.dp)
+)
+}
+}
+}
+}
+package com.salik.agent.feature.voice
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.salik.agent.ui.theme.FcColors
+
+data class VoiceNoteItem(val id: String, val title: String, val durationSec: Int, val collection: String?, val transcript: String?)
+
+@Composable
+fun VoiceNotesScreen(
+notes: List<VoiceNoteItem>,
+isRecording: Boolean,
+onStartRecording: () -> Unit,
+onStopRecording: () -> Unit,
+onAskAboutNote: (VoiceNoteItem, String) -> Unit
+) {
+var selectedTab by remember { mutableStateOf(0) } // 0 = Recordings, 1 = Collections
+var selectedNote by remember { mutableStateOf<VoiceNoteItem?>(null) }
+var query by remember { mutableStateOf("") }
+
+Column(Modifier.fillMaxSize().background(FcColors.Bg).padding(12.dp)) {
+
+TabRow(selectedTabIndex = selectedTab, containerColor = FcColors.Surface) {
+Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Recordings", color = FcColors.TextPrimary) })
+Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Collections", color = FcColors.TextPrimary) })
+}
+
+Spacer(Modifier.height(12.dp))
+
+if (notes.isEmpty()) {
+Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+Text("No voice notes yet", color = FcColors.TextSecondary)
+}
+} else {
+LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+items(notes, key = { it.id }) { note ->
+Card(
+colors = CardDefaults.cardColors(containerColor = FcColors.Surface),
+onClick = { selectedNote = note }
+) {
+Column(Modifier.padding(12.dp)) {
+Text(note.title, color = FcColors.TextPrimary)
+Text("${note.durationSec}s", color = FcColors.TextSecondary)
+}
+}
+}
+}
+}
+
+selectedNote?.let { note ->
+Row(verticalAlignment = Alignment.CenterVertically) {
+OutlinedTextField(
+value = query,
+onValueChange = { query = it },
+modifier = Modifier.weight(1f),
+placeholder = { Text("وائس نوٹ سے متعلق پوچھیں...", color = FcColors.TextSecondary) }
+)
+Spacer(Modifier.width(8.dp))
+Button(onClick = { if (query.isNotBlank()) onAskAboutNote(note, query) }) {
+Text("Ask")
+}
+}
+}
+
+Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+OutlinedButton(
+onClick = { if (isRecording) onStopRecording() else onStartRecording() },
+shape = RoundedCornerShape(24.dp),
+modifier = Modifier.weight(1f)
+) { Text(if (isRecording) "Stop Recording" else "New Recording", color = FcColors.TextPrimary) }
+
+Button(
+onClick = { /* مرکزی Ask FoneClaw */ },
+shape = RoundedCornerShape(24.dp),
+colors = ButtonDefaults.buttonColors(containerColor = FcColors.Accent),
+modifier = Modifier.weight(1f)
+) { Text("Ask FoneClaw", color = FcColors.OnAccent) }
+}
+}
+}
+package com.salik.agent.feature.plugins
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.salik.agent.ui.theme.FcColors
+
+data class PluginItem(
+val id: String,
+val title: String,
+val description: String,
+val category: String,
+val scheduledTaskLabel: String?,
+val isSaved: Boolean,
+val isEnabled: Boolean,
+val targetRoute: String
+)
+
+@Composable
+fun PluginStoreScreen(
+plugins: List<PluginItem>,
+onToggleSave: (PluginItem) -> Unit,
+onToggleEnable: (PluginItem) -> Unit,
+onOpenPlugin: (PluginItem) -> Unit
+) {
+var selectedFilter by remember { mutableStateOf("All") }
+val filters = listOf("All", "Favorites", "Productivity", "Entertainment")
+
+Column(Modifier.fillMaxSize().background(FcColors.Bg).padding(12.dp)) {
+// Filter chips
+Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+filters.forEach { f ->
+FilterChip(
+selected = selectedFilter == f,
+onClick = { selectedFilter = f },
+label = { Text(f) }
+)
+}
+}
+
+Spacer(Modifier.height(8.dp))
+Text("Entertainment — ${plugins.size} plugins", color = FcColors.TextPrimary, style = MaterialTheme.typography.titleMedium)
+
+LazyVerticalGrid(
+columns = GridCells.Fixed(2),
+modifier = Modifier.weight(1f),
+verticalArrangement = Arrangement.spacedBy(10.dp),
+horizontalArrangement = Arrangement.spacedBy(10.dp)
+) {
+items(plugins, key = { it.id }) { plugin ->
+Card(
+colors = CardDefaults.cardColors(containerColor = FcColors.Surface),
+modifier = Modifier.clickable { onOpenPlugin(plugin) }
+) {
+Column(Modifier.padding(12.dp)) {
+Text(plugin.title, color = FcColors.TextPrimary, style = MaterialTheme.typography.titleMedium)
+Spacer(Modifier.height(6.dp))
+Text(plugin.description, color = FcColors.TextSecondary, maxLines = 3)
+plugin.scheduledTaskLabel?.let {
+Spacer(Modifier.height(6.dp))
+Text(it, color = FcColors.Accent, style = MaterialTheme.typography.labelSmall)
+}
+Spacer(Modifier.height(10.dp))
+Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+Text("Free", color = FcColors.TextSecondary)
+TextButton(onClick = { onToggleSave(plugin) }) {
+Text(if (plugin.isSaved) "★ Saved" else "☆ Save", color = if (plugin.isSaved) FcColors.Red else FcColors.TextSecondary)
+}
+}
+Button(
+onClick = { onToggleEnable(plugin) },
+modifier = Modifier.fillMaxWidth(),
+colors = ButtonDefaults.buttonColors(
+containerColor = if (plugin.isEnabled) FcColors.Green else FcColors.Accent
+)
+) {
+Text(if (plugin.isEnabled) "Enabled" else "Enable", color = FcColors.OnAccent)
+}
+}
+}
+}
+}
+}
+}
+package com.salik.agent.feature.plugins
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.salik.agent.ui.theme.FcColors
+
+data class TripPlan(val id: String, val title: String, val daysSummary: String)
+data class FeedUpdate(val id: String, val title: String, val snippet: String, val isRead: Boolean)
+
+@Composable
+fun TravelPlansScreen(
+trips: List<TripPlan>,
+onAddTrip: () -> Unit,
+onAskFoneClaw: () -> Unit
+) {
+Column(Modifier.fillMaxSize().background(FcColors.Bg).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+if (trips.isEmpty()) {
+Spacer(Modifier.weight(1f))
+Text("🗺️", style = MaterialTheme.typography.displayMedium)
+Text("Your trips will appear here", color = FcColors.TextPrimary, style = MaterialTheme.typography.titleLarge)
+Text("Use + at the top to start planning a trip", color = FcColors.TextSecondary)
+Spacer(Modifier.weight(1f))
+} else {
+LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+items(trips, key = { it.id }) { trip ->
+Card(colors = CardDefaults.cardColors(containerColor = FcColors.Surface)) {
+Column(Modifier.padding(12.dp)) {
+Text(trip.title, color = FcColors.TextPrimary)
+Text(trip.daysSummary, color = FcColors.TextSecondary)
+}
+}
+}
+}
+}
+Button(
+onClick = onAskFoneClaw,
+shape = RoundedCornerShape(24.dp),
+colors = ButtonDefaults.buttonColors(containerColor = FcColors.Accent),
+modifier = Modifier.fillMaxWidth().height(48.dp)
+) { Text("Ask FoneClaw", color = FcColors.OnAccent) }
+}
+}
+
+@Composable
+fun UpdatesFeedScreen(
+feedTitle: String,
+updates: List<FeedUpdate>,
+onMarkAllRead: () -> Unit,
+onAddTask: () -> Unit,
+onToggleRead: (FeedUpdate) -> Unit
+) {
+var filter by remember { mutableStateOf("All") }
+val filtered = when (filter) {
+"Read" -> updates.filter { it.isRead }
+"Unread" -> updates.filter { !it.isRead }
+else -> updates
+}
+
+Column(Modifier.fillMaxSize().background(FcColors.Bg).padding(12.dp)) {
+Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+listOf("All", "Read", "Unread").forEach { f ->
+FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f) })
+}
+}
+TextButton(onClick = onMarkAllRead) { Text("Mark all as read", color = FcColors.TextSecondary) }
+}
+
+if (filtered.isEmpty()) {
+Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+Column(horizontalAlignment = Alignment.CenterHorizontally) {
+Text("No updates yet", color = FcColors.TextPrimary, style = MaterialTheme.typography.titleLarge)
+Spacer(Modifier.height(12.dp))
+Button(
+onClick = onAddTask,
+shape = RoundedCornerShape(20.dp),
+colors = ButtonDefaults.buttonColors(containerColor = FcColors.Accent)
+) { Text("Add task", color = FcColors.OnAccent) }
+}
+}
+} else {
+LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+items(filtered, key = { it.id }) { upd ->
+Card(
+colors = CardDefaults.cardColors(containerColor = FcColors.Surface),
+onClick = { onToggleRead(upd) }
+) {
+Column(Modifier.padding(12.dp)) {
+Text(upd.title, color = if (upd.isRead) FcColors.TextSecondary else FcColors.TextPrimary)
+Text(upd.snippet, color = FcColors.TextSecondary)
+}
+}
+}
+}
+}
+}
+}
+package com.salik.agent.feature.settings
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.salik.agent.

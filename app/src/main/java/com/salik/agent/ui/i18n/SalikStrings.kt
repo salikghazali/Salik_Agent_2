@@ -246,7 +246,56 @@ data class SalikStrings(
     val schedulesTitle: String,
     val integrationsTitle: String,
     val backupTitle: String,
-    val exportTitle: String
+    val exportTitle: String,
+    val v110: SalikV110Strings
+)
+
+@Immutable
+data class SalikV110Strings(
+    val tasksStatusCancelled: String,
+    val tasksStatusTimedOut: String,
+    val navTelegram: String,
+    val navKeyVault: String,
+    val navVoiceVisualizer: String,
+    val navServices: String,
+    val navFinance: String,
+    val navApprovals: String,
+    val approvalsTitle: String,
+    val approvalsEmptyTitle: String,
+    val approvalsEmptyBody: String,
+    val approvalsExpiredBadge: String,
+    val approvalsExpiresAtFormat: String,
+    val approvalsRequestedAtFormat: String,
+    val approvalsShowArgs: String,
+    val approvalsHideArgs: String,
+    val approvalsDenyButton: String,
+    val approvalsOpenButton: String,
+    val homeActiveTaskTitle: String,
+    val homeApprovalsWaitingTitle: String,
+    val homeReviewApprovalsButton: String,
+    val homeStopTaskButton: String,
+    val homeStopAllButton: String,
+    val homeSetupSignalsTitle: String,
+    val homeSignalOk: String,
+    val homeSignalNeedsAttention: String,
+    val homeSignalUnavailable: String,
+    val homeSignalApiKey: String,
+    val homeSignalAccessibility: String,
+    val homeSignalOverlay: String,
+    val homeSignalMic: String,
+    val homeSignalNotifications: String,
+    val homeSignalBattery: String,
+    val homeLastCheckedFormat: String,
+    val homeBatteryUnavailable: String,
+    val homeServicesProvidersFormat: String,
+    val settingsHubSubtitle: String,
+    val settingsEmergencyStopTitle: String,
+    val settingsEmergencyStopButton: String,
+    val settingsEmergencyStopConfirmTitle: String,
+    val settingsEmergencyStopConfirmBody: String,
+    val settingsWorkspaceDisabledNote: String,
+    val settingsAboutVersionFormat: String,
+    val settingsBackupProvidersFormat: String
 )
 
 fun stringsFor(language: AppLanguage): SalikStrings = when (language) {

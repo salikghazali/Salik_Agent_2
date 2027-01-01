@@ -204,6 +204,25 @@ class AppGraph(val app: Application) {
         }
     )
 
+    val blueprintContainer: com.salik.agent.di.BlueprintContainer by lazy {
+        com.salik.agent.di.BlueprintContainer(database = database)
+    }
+
+    val homeWidgetPreferences: com.salik.agent.feature.home.HomeWidgetPreferences by lazy {
+        com.salik.agent.feature.home.HomeWidgetPreferences(app)
+    }
+
+    val fcPluginStore: com.salik.agent.feature.plugins.FcPluginStore by lazy {
+        com.salik.agent.feature.plugins.FcPluginStore(app)
+    }
+
+    val pluginActionBridge: com.salik.agent.domain.engine.PluginActionBridge by lazy {
+        com.salik.agent.domain.engine.PluginActionBridge(
+            orchestrator = blueprintContainer.safeTaskOrchestrator,
+            gateway = blueprintContainer.multiProviderGateway
+        )
+    }
+
     init {
         agentRuntime = AgentRuntime(
             toolRegistry = toolRegistry,
@@ -281,5 +300,7 @@ class SalikApp : Application() {
         com.salik.agent.core.logging.CrashLogStore.install(this)
         com.salik.agent.core.logging.EncryptedLogExporter.record("App", "Salik Agent initialized")
         appGraph = AppGraph(this)
+        appGraph.agentRuntime.reconcileInterruptedTasksOnStartup()
+        runCatching { com.salik.agent.background.TaskRecoveryWorker.enqueueOneTime(this) }
     }
 }

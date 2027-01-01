@@ -5,12 +5,15 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.BatteryManager
+import android.os.Build
 import android.provider.Settings
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,7 +29,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.GraphicEq
@@ -35,23 +37,24 @@ import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.NorthEast
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -64,11 +67,18 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.salik.agent.SalikApp
+import com.salik.agent.core.agent.TaskStatus
+import com.salik.agent.data.local.db.AgentTaskEntity
+import com.salik.agent.data.local.db.ApprovalRequestEntity
 import com.salik.agent.data.model.AppLanguage
 import com.salik.agent.data.model.UserPreferences
 import com.salik.agent.data.model.VaultSnapshot
+import com.salik.agent.data.remote.ServicesCatalog
 import com.salik.agent.service.SalikAccessibilityService
 import com.salik.agent.ui.components.AuroraRobotOrb
 import com.salik.agent.ui.components.AuroraVoiceWaveform
@@ -78,9 +88,9 @@ import com.salik.agent.ui.components.RobotMood
 import com.salik.agent.ui.components.SalikMiniAvatar
 import com.salik.agent.ui.components.SalikPointerTracker
 import com.salik.agent.ui.components.salikLookAtSurface
-import com.salik.agent.ui.voice.VoiceListeningOverlay
+import com.salik.agent.ui.i18n.LocalSalikStrings
+import com.salik.agent.ui.i18n.SalikStrings
 import com.salik.agent.ui.theme.AuroraLavender
-import com.salik.agent.ui.theme.GaugeLime
 import com.salik.agent.ui.theme.LocalGlassTokens
 import com.salik.agent.ui.theme.LocalSalikMoodColor
 import com.salik.agent.ui.theme.PastelLavenderBg
@@ -91,7 +101,11 @@ import com.salik.agent.ui.theme.PastelPinkBg
 import com.salik.agent.ui.theme.PastelPinkInk
 import com.salik.agent.ui.theme.PastelSkyBg
 import com.salik.agent.ui.theme.PastelSkyInk
+import com.salik.agent.ui.voice.VoiceListeningOverlay
+import java.text.DateFormat
+import java.util.Date
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeDashboardScreen(
     onOpenChat: () -> Unit,
@@ -105,35 +119,56 @@ fun HomeDashboardScreen(
     onOpenVoiceVisualizer: () -> Unit = {},
     onOpenFinance: () -> Unit = {},
     onOpenServices: () -> Unit = onOpenSettings,
+    onOpenApprovals: () -> Unit = onOpenTasks,
+    onOpenDashboard: () -> Unit = {},
     onRunVoicePrompt: (String) -> Unit = { onOpenChat() }
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val appGraph = (context.applicationContext as SalikApp).appGraph
+    val strings = LocalSalikStrings.current
     val glass = LocalGlassTokens.current
     val prefs by appGraph.settingsRepository.preferencesFlow.collectAsStateWithLifecycle(UserPreferences())
     val vault by appGraph.keyVaultRepository.vaultFlow.collectAsStateWithLifecycle(VaultSnapshot())
     val tgState by appGraph.telegramBridge.state.collectAsStateWithLifecycle()
+    val hasAccessibility by SalikAccessibilityService.isConnected.collectAsStateWithLifecycle()
+    val tasks by appGraph.agentRepository.tasksFlow.collectAsStateWithLifecycle(emptyList())
+    val pendingApprovals by appGraph.agentRepository.pendingApprovalsFlow.collectAsStateWithLifecycle(emptyList())
+    val enabledHomeWidgets by appGraph.homeWidgetPreferences.enabledWidgets.collectAsStateWithLifecycle(emptySet())
     var showVoiceOverlay by remember { mutableStateOf(false) }
     val moodColor = LocalSalikMoodColor.current
     val lookTracker = remember { SalikPointerTracker() }
 
-    val batteryPercent = remember(context) { readBatteryPercentage(context) }
-    val toolCount = remember(appGraph) { appGraph.toolRegistry.listAll().size }
-    val hasKey = vault.activeGeminiKeyCount > 0 || (prefs.openAiEnabled && vault.hasOpenAiKey)
-    val hasAccessibility = remember { SalikAccessibilityService.instance != null }
-    val hasOverlay = remember(context) { Settings.canDrawOverlays(context) }
-    val hasMic = remember(context) {
-        ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
+    var batteryPercent by remember(context) { mutableStateOf(readBatteryPercentage(context)) }
+    var hasOverlay by remember(context) { mutableStateOf(canDrawOverlaysSafe(context)) }
+    var hasMic by remember(context) { mutableStateOf(hasMicPermission(context)) }
+    var hasNotif by remember(context) { mutableStateOf(hasNotificationPermission(context)) }
+    var lastCheckedAtMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                batteryPercent = readBatteryPercentage(context)
+                hasOverlay = canDrawOverlaysSafe(context)
+                hasMic = hasMicPermission(context)
+                hasNotif = hasNotificationPermission(context)
+                lastCheckedAtMs = System.currentTimeMillis()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val readinessScore = remember(batteryPercent, hasKey, hasAccessibility, hasOverlay, hasMic) {
-        var score = 40
-        if (hasKey) score += 26
-        if (batteryPercent >= 20) score += 10
-        if (hasAccessibility) score += 10
-        if (hasOverlay) score += 7
-        if (hasMic) score += 7
-        score.coerceIn(10, 100)
+
+    val toolCount = remember(appGraph) { appGraph.toolRegistry.listAll().size }
+    val servicesCount = remember { ServicesCatalog.allProviders.size }
+    val hasKey = vault.activeGeminiKeyCount > 0 || (prefs.openAiEnabled && vault.hasOpenAiKey)
+    val activeTasks = remember(tasks) {
+        tasks.filter {
+            it.status == TaskStatus.RUNNING.name || it.status == TaskStatus.WAITING_APPROVAL.name
+        }
+    }
+    val checkedTimeText = remember(lastCheckedAtMs) {
+        DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(lastCheckedAtMs))
     }
 
     val initials = remember(prefs.assistantName) {
@@ -348,18 +383,76 @@ fun HomeDashboardScreen(
                     }
                 }
 
-                // Semicircular Readiness Gauge
-                ReadinessGauge(
-                    score = readinessScore,
-                    label = when (prefs.language) {
-                        AppLanguage.URDU -> "تیاری کا اسکور"
-                        AppLanguage.HINDI -> "रेडीनेस स्कोर"
-                        AppLanguage.ENGLISH -> "Readiness Score"
-                    },
+                // Live individual setup signals (replaces synthetic weighted readiness score)
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(140.dp)
-                )
+                        .padding(top = 10.dp)
+                        .testTag("home_setup_signals_section"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.v110.homeSetupSignalsTitle,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = String.format(strings.v110.homeLastCheckedFormat, checkedTimeText),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SetupSignalChip(
+                            label = strings.v110.homeSignalApiKey,
+                            statusText = if (hasKey) strings.v110.homeSignalOk else strings.v110.homeSignalNeedsAttention,
+                            isReady = hasKey,
+                            testTag = "home_signal_api_key"
+                        )
+                        SetupSignalChip(
+                            label = strings.v110.homeSignalAccessibility,
+                            statusText = if (hasAccessibility) strings.v110.homeSignalOk else strings.v110.homeSignalNeedsAttention,
+                            isReady = hasAccessibility,
+                            testTag = "home_signal_accessibility"
+                        )
+                        SetupSignalChip(
+                            label = strings.v110.homeSignalOverlay,
+                            statusText = if (hasOverlay) strings.v110.homeSignalOk else strings.v110.homeSignalNeedsAttention,
+                            isReady = hasOverlay,
+                            testTag = "home_signal_overlay"
+                        )
+                        SetupSignalChip(
+                            label = strings.v110.homeSignalMic,
+                            statusText = if (hasMic) strings.v110.homeSignalOk else strings.v110.homeSignalNeedsAttention,
+                            isReady = hasMic,
+                            testTag = "home_signal_mic"
+                        )
+                        SetupSignalChip(
+                            label = strings.v110.homeSignalNotifications,
+                            statusText = if (hasNotif) strings.v110.homeSignalOk else strings.v110.homeSignalNeedsAttention,
+                            isReady = hasNotif,
+                            testTag = "home_signal_notifications"
+                        )
+                        SetupSignalChip(
+                            label = strings.v110.homeSignalBattery,
+                            statusText = batteryPercent?.let { "$it%" } ?: strings.v110.homeSignalUnavailable,
+                            isReady = (batteryPercent ?: -1) >= 20,
+                            isUnavailable = batteryPercent == null,
+                            testTag = "home_signal_battery"
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // 3 Pastel Stat Tiles
                 Row(
@@ -372,12 +465,12 @@ fun HomeDashboardScreen(
                             AppLanguage.HINDI -> "बैटरी"
                             AppLanguage.ENGLISH -> "Battery"
                         },
-                        value = "$batteryPercent",
-                        unit = "%",
+                        value = batteryPercent?.toString() ?: strings.v110.homeBatteryUnavailable,
+                        unit = if (batteryPercent != null) "%" else "",
                         icon = Icons.Outlined.BatteryChargingFull,
                         bgColor = if (glass.isDark) Color(0xFF3A1E2D) else PastelPinkBg,
                         iconTint = PastelPinkInk,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).testTag("home_battery_tile")
                     )
                     PastelStatTile(
                         title = when (prefs.language) {
@@ -406,6 +499,26 @@ fun HomeDashboardScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+            }
+
+            // Live Active Task banner (with per-task Stop & Stop All)
+            if (activeTasks.isNotEmpty()) {
+                ActiveTaskBannerCard(
+                    activeTasks = activeTasks,
+                    strings = strings,
+                    onStopTask = { taskId -> appGraph.agentRuntime.cancelTask(taskId) },
+                    onStopAll = { appGraph.agentRuntime.cancelAllJobs() },
+                    onOpenTasks = onOpenTasks
+                )
+            }
+
+            // Live Pending Approvals banner
+            if (pendingApprovals.isNotEmpty()) {
+                ApprovalsWaitingBannerCard(
+                    approvals = pendingApprovals,
+                    strings = strings,
+                    onReview = onOpenApprovals
+                )
             }
 
             // Quick Gemini Live Voice launcher card
@@ -598,8 +711,13 @@ fun HomeDashboardScreen(
                             size = 34.dp
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("AI Services", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), maxLines = 1)
-                            Text("18 Providers", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            Text(strings.v110.navServices, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), maxLines = 1)
+                            Text(
+                                text = String.format(strings.v110.homeServicesProvidersFormat, servicesCount),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -631,6 +749,49 @@ fun HomeDashboardScreen(
                 onOpenTasks = onOpenTasks
             )
 
+            // Progressive disclosure advanced widgets (all 9 hidden by default until toggled in Settings -> General)
+            if (enabledHomeWidgets.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("home_enabled_widgets_section"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    com.salik.agent.feature.home.HomeWidgetType.entries
+                        .filter { it in enabledHomeWidgets }
+                        .forEach { widget ->
+                            Surface(
+                                onClick = onOpenDashboard,
+                                shape = RoundedCornerShape(20.dp),
+                                color = glass.cardFill,
+                                shadowElevation = if (glass.isDark) 0.dp else 3.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .testTag("home_widget_card_${widget.key}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = widget.titleFor(prefs.language),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Outlined.NorthEast,
+                                        contentDescription = widget.titleFor(prefs.language),
+                                        tint = AuroraLavender,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                }
+            }
+
             // Bottom clearance for floating pill navigation bar
             Spacer(modifier = Modifier.height(116.dp))
         }
@@ -646,64 +807,187 @@ fun HomeDashboardScreen(
 }
 
 @Composable
-private fun ReadinessGauge(
-    score: Int,
+internal fun SetupSignalChip(
     label: String,
-    modifier: Modifier = Modifier
+    statusText: String,
+    isReady: Boolean,
+    isUnavailable: Boolean = false,
+    testTag: String
 ) {
-    val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-    val sweepAngle = (score / 100f) * 210f
-
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        Canvas(modifier = Modifier.size(width = 230.dp, height = 140.dp)) {
-            val strokePx = 18.dp.toPx()
-            val arcSize = Size(size.width - strokePx, (size.width - strokePx))
-            val topLeft = Offset(strokePx / 2f, strokePx / 2f)
-            // Subtle dashed track arc
-            drawArc(
-                color = trackColor,
-                startAngle = 165f,
-                sweepAngle = 210f,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(
-                    width = 3.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 10f))
-                )
+    val bgColor = when {
+        isUnavailable -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+        isReady -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
+        else -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.68f)
+    }
+    val dotColor = when {
+        isUnavailable -> MaterialTheme.colorScheme.onSurfaceVariant
+        isReady -> PastelMintInk
+        else -> MaterialTheme.colorScheme.error
+    }
+    val textColor = when {
+        isUnavailable -> MaterialTheme.colorScheme.onSurfaceVariant
+        isReady -> MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.onErrorContainer
+    }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = bgColor,
+        modifier = Modifier.testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .background(dotColor, CircleShape)
             )
-            // Pastel lime active arc
-            drawArc(
-                color = GaugeLime,
-                startAngle = 165f,
-                sweepAngle = sweepAngle,
-                useCenter = false,
-                topLeft = topLeft,
-                size = arcSize,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+            Text(
+                text = "$label · $statusText",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(top = 34.dp)
-        ) {
+    }
+}
+
+@Composable
+internal fun ActiveTaskBannerCard(
+    activeTasks: List<AgentTaskEntity>,
+    strings: SalikStrings,
+    onStopTask: (String) -> Unit,
+    onStopAll: () -> Unit,
+    onOpenTasks: () -> Unit
+) {
+    val topTask = activeTasks.first()
+    GlassCard(
+        cornerRadius = 22.dp,
+        contentPadding = PaddingValues(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_active_task_card")
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "${strings.v110.homeActiveTaskTitle} (${activeTasks.size})",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = onOpenTasks,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(strings.navTasks, maxLines = 1, softWrap = false)
+                }
+            }
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
+                text = topTask.goal,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "${topTask.status} · ${topTask.stepsUsed}/${topTask.maxSteps} steps",
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = { onStopTask(topTask.id) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("home_stop_task_button")
+                ) {
+                    Icon(Icons.Outlined.StopCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(strings.v110.homeStopTaskButton, maxLines = 1, softWrap = false)
+                }
+                if (activeTasks.size > 1) {
+                    OutlinedButton(
+                        onClick = onStopAll,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("home_stop_all_button")
+                    ) {
+                        Text(
+                            text = strings.v110.homeStopAllButton,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ApprovalsWaitingBannerCard(
+    approvals: List<ApprovalRequestEntity>,
+    strings: SalikStrings,
+    onReview: () -> Unit
+) {
+    val first = approvals.first()
+    GlassCard(
+        cornerRadius = 22.dp,
+        contentPadding = PaddingValues(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_approvals_waiting_card")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            PastelIconBadge(
+                icon = Icons.Outlined.Shield,
+                backgroundColor = MaterialTheme.colorScheme.errorContainer,
+                iconTint = MaterialTheme.colorScheme.error
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "$score",
-                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
+                    text = "${strings.v110.homeApprovalsWaitingTitle} (${approvals.size})",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.error
                 )
                 Text(
-                    text = "/100",
-                    style = MaterialTheme.typography.titleMedium,
+                    text = "${first.toolName} · ${first.targetSummary}",
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 5.dp)
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+            }
+            Button(
+                onClick = onReview,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("home_review_approvals_button")
+            ) {
+                Text(strings.v110.homeReviewApprovalsButton, maxLines = 1, softWrap = false)
             }
         }
     }
@@ -873,9 +1157,27 @@ internal fun RecentActivityLogsCard(
     }
 }
 
-private fun readBatteryPercentage(context: Context): Int = runCatching {
-    val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return 100
+internal fun readBatteryPercentage(context: Context): Int? = runCatching {
+    val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return null
     val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
     val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-    if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else 100
-}.getOrDefault(100)
+    if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else null
+}.getOrNull()
+
+private fun canDrawOverlaysSafe(context: Context): Boolean = runCatching {
+    Settings.canDrawOverlays(context)
+}.getOrDefault(false)
+
+private fun hasMicPermission(context: Context): Boolean = runCatching {
+    ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
+}.getOrDefault(false)
+
+private fun hasNotificationPermission(context: Context): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    runCatching {
+        ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+} else {
+    true
+}

@@ -7,6 +7,7 @@ enum class TaskStatus {
     WAITING_APPROVAL,
     FAILED,
     CANCELLED,
+    TIMED_OUT,
     DONE_UNVERIFIED,
     VERIFIED
 }

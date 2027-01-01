@@ -256,6 +256,7 @@ fun TaskTimelineCard(
                 ) {
                     if (task.status == TaskStatus.FAILED.name ||
                         task.status == TaskStatus.CANCELLED.name ||
+                        task.status == TaskStatus.TIMED_OUT.name ||
                         task.status == TaskStatus.DONE_UNVERIFIED.name
                     ) {
                         OutlinedButton(
@@ -353,9 +354,14 @@ fun TaskStatusPill(statusRaw: String, strings: SalikStrings) {
             MaterialTheme.colorScheme.onErrorContainer
         )
         TaskStatus.CANCELLED.name -> Triple(
-            "Cancelled",
+            strings.v110.tasksStatusCancelled,
             MaterialTheme.colorScheme.surfaceVariant,
             MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        TaskStatus.TIMED_OUT.name -> Triple(
+            strings.v110.tasksStatusTimedOut,
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+            MaterialTheme.colorScheme.onErrorContainer
         )
         else -> Triple(
             strings.tasksStatusDoneUnverified,

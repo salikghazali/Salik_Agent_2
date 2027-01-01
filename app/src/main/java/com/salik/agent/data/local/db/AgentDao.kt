@@ -45,6 +45,18 @@ interface AgentDao {
     @Query("UPDATE approval_requests SET status = :status, decidedAtMs = :decidedAtMs WHERE id = :approvalId AND status = 'PENDING'")
     suspend fun decideApproval(approvalId: String, status: String, decidedAtMs: Long): Int
 
+    @Query("UPDATE approval_requests SET status = 'EXPIRED', decidedAtMs = :decidedAtMs WHERE id = :approvalId AND status = 'PENDING'")
+    suspend fun expireApproval(approvalId: String, decidedAtMs: Long): Int
+
+    @Query("UPDATE approval_requests SET status = 'CANCELLED', decidedAtMs = :decidedAtMs WHERE taskId = :taskId AND status = 'PENDING'")
+    suspend fun cancelPendingApprovalsForTask(taskId: String, decidedAtMs: Long): Int
+
+    @Query("UPDATE approval_requests SET status = 'CANCELLED', decidedAtMs = :decidedAtMs WHERE status = 'PENDING'")
+    suspend fun cancelAllPendingApprovals(decidedAtMs: Long): Int
+
+    @Query("SELECT * FROM agent_tasks WHERE status IN ('RUNNING', 'WAITING_APPROVAL') ORDER BY updatedAtMs DESC")
+    suspend fun getActiveOrWaitingTasks(): List<AgentTaskEntity>
+
     @Query("SELECT * FROM audit_logs ORDER BY createdAtMs DESC LIMIT 250")
     fun observeAuditLogs(): Flow<List<AuditLogEntity>>
 

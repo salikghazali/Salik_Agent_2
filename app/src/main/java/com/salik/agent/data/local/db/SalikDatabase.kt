@@ -7,6 +7,34 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
+import com.salik.agent.data.local.dao.ApprovalDao
+import com.salik.agent.data.local.dao.AuditDao
+import com.salik.agent.data.local.dao.BlueprintAuxDao
+import com.salik.agent.data.local.dao.EvidenceDao
+import com.salik.agent.data.local.dao.MemoryDao
+import com.salik.agent.data.local.dao.TaskDao
+import com.salik.agent.data.local.entity.AgentEntity
+import com.salik.agent.data.local.entity.AgentRunEntity
+import com.salik.agent.data.local.entity.ApprovalEntity
+import com.salik.agent.data.local.entity.ArtifactVersionEntity
+import com.salik.agent.data.local.entity.AttachmentEntity
+import com.salik.agent.data.local.entity.AuditEventEntity
+import com.salik.agent.data.local.entity.AutomationEntity
+import com.salik.agent.data.local.entity.AutomationRunEntity
+import com.salik.agent.data.local.entity.BlueprintConversationEntity
+import com.salik.agent.data.local.entity.BlueprintMessageEntity
+import com.salik.agent.data.local.entity.BlueprintSkillEntity
+import com.salik.agent.data.local.entity.EvidenceEntity
+import com.salik.agent.data.local.entity.MemoryEntity
+import com.salik.agent.data.local.entity.ProjectEntity
+import com.salik.agent.data.local.entity.SkillPermissionEntity
+import com.salik.agent.data.local.entity.TaskEntity
+import com.salik.agent.data.local.entity.TaskStepEntity
+import com.salik.agent.data.local.entity.ToolExecutionEntity
+import com.salik.agent.data.local.entity.UsageMetricEntity
+import com.salik.agent.data.local.entity.UserEntity
+import com.salik.agent.data.local.entity.WorkspaceFileEntity
+
 /**
  * Local SQLite database for Salik Agent.
  * Non-destructive migrations only: future schema changes must register explicit Migration objects.
@@ -27,9 +55,31 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CustomModelEntity::class,
         WorkflowMacroEntity::class,
         TelegramMessageEntity::class,
-        TelegramTaskEntity::class
+        TelegramTaskEntity::class,
+        // Additive Full Blueprint entities (v7)
+        UserEntity::class,
+        ProjectEntity::class,
+        BlueprintConversationEntity::class,
+        BlueprintMessageEntity::class,
+        AttachmentEntity::class,
+        TaskEntity::class,
+        TaskStepEntity::class,
+        ApprovalEntity::class,
+        ToolExecutionEntity::class,
+        AgentEntity::class,
+        AgentRunEntity::class,
+        BlueprintSkillEntity::class,
+        SkillPermissionEntity::class,
+        MemoryEntity::class,
+        WorkspaceFileEntity::class,
+        ArtifactVersionEntity::class,
+        AutomationEntity::class,
+        AutomationRunEntity::class,
+        EvidenceEntity::class,
+        AuditEventEntity::class,
+        UsageMetricEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class SalikDatabase : RoomDatabase() {
@@ -37,6 +87,14 @@ abstract class SalikDatabase : RoomDatabase() {
     abstract fun agentDao(): AgentDao
     abstract fun workspaceDao(): WorkspaceDao
     abstract fun telegramDao(): TelegramDao
+
+    // Additive Full Blueprint DAOs (v7)
+    abstract fun bpTaskDao(): TaskDao
+    abstract fun bpMemoryDao(): MemoryDao
+    abstract fun bpEvidenceDao(): EvidenceDao
+    abstract fun bpApprovalDao(): ApprovalDao
+    abstract fun bpAuditDao(): AuditDao
+    abstract fun bpAuxDao(): BlueprintAuxDao
 
     companion object {
         private const val DB_NAME = "salik_agent.db"
@@ -296,7 +354,8 @@ abstract class SalikDatabase : RoomDatabase() {
                         MIGRATION_2_3,
                         MIGRATION_3_4,
                         MIGRATION_4_5,
-                        MIGRATION_5_6
+                        MIGRATION_5_6,
+                        MIGRATION_6_7
                     )
                     .build()
                     .also { instance = it }
