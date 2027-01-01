@@ -104,6 +104,16 @@ fun BlueprintSettingsHost(
             ?: kotlinx.coroutines.flow.flowOf(emptySet())
     }
     val enabledWidgets by enabledWidgetsFlow.collectAsStateWithLifecycle(emptySet())
+    val syncStateFlow = remember(appGraph) {
+        appGraph?.settingsSyncValidator?.stateFlow
+            ?: kotlinx.coroutines.flow.flowOf(SettingsSyncState())
+    }
+    val syncState by syncStateFlow.collectAsStateWithLifecycle(SettingsSyncState())
+    val enabledPluginIdsFlow = remember(appGraph) {
+        appGraph?.fcPluginStore?.enabledPluginIds
+            ?: kotlinx.coroutines.flow.flowOf(emptySet())
+    }
+    val enabledPluginIds by enabledPluginIdsFlow.collectAsStateWithLifecycle(emptySet())
 
     var showAddKeyDialog by remember { mutableStateOf(false) }
     var pendingDeleteKey by remember { mutableStateOf<KeyEntrySummary?>(null) }
@@ -215,17 +225,6 @@ fun BlueprintSettingsHost(
                                     onSelectLanguage = viewModel::setLanguage
                                 )
                                 AssistantPersonaSection(preferences = prefs)
-                                HomeWidgetTogglesSection(
-                                    enabledWidgets = enabledWidgets,
-                                    language = prefs.language,
-                                    onToggle = { widget, enabled ->
-                                        appGraph?.let { graph ->
-                                            scope.launch {
-                                                graph.homeWidgetPreferences.setWidgetEnabled(widget, enabled)
-                                            }
-                                        }
-                                    }
-                                )
                             }
 
                             SettingsCategory.AI_MODELS_PROVIDERS -> {
@@ -254,6 +253,16 @@ fun BlueprintSettingsHost(
                                     )
                                 }
                                 FreeOfflineModelsSection(preferences = prefs)
+                                LocalModelEngineTuningCard(
+                                    syncState = syncState,
+                                    onReasoningFilterChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setLocalReasoningFilterEnabled(v) } },
+                                    onMaxTokensChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setLocalMaxTokens(v) } },
+                                    onContextSizeChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setLocalContextSize(v) } },
+                                    onTemperatureChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setLocalTemperature(v) } },
+                                    onTopPChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setLocalTopP(v) } },
+                                    onShowReasoningChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setLocalShowReasoning(v) } },
+                                    onFallbackModelChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setLocalFallbackModelId(v) } }
+                                )
                                 CustomModelLibrarySection(
                                     preferences = prefs,
                                     validateUrl = viewModel::isValidHttpsUrl
@@ -291,6 +300,15 @@ fun BlueprintSettingsHost(
                             }
 
                             SettingsCategory.VOICE_AUDIO -> {
+                                ContinuousLiveVadCard(
+                                    syncState = syncState,
+                                    onVadEnabledChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setContinuousLiveVadEnabled(v) } },
+                                    onVadStartChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setVadStartSensitivity(v) } },
+                                    onVadEndChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setVadEndSensitivity(v) } },
+                                    onSilenceDurationChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setVadSilenceDurationMs(v) } },
+                                    onInputTranscriptionChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setInputTranscriptionEnabled(v) } },
+                                    onOutputTranscriptionChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setOutputTranscriptionEnabled(v) } }
+                                )
                                 VoiceAudioSettingsSection(
                                     preferences = prefs,
                                     onSelectLiveModel = { model -> viewModel.saveModels(prefs.textModel, model) },
@@ -305,19 +323,14 @@ fun BlueprintSettingsHost(
                             }
 
                             SettingsCategory.MOBILE_CONTROL -> {
-                                GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(
-                                            text = "Mobile Control Status",
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                                        )
-                                        Text(
-                                            text = "Accessibility: ${if (accessOk) "Connected" else "Off"} · Overlay: ${if (overlayOk) "Allowed" else "Off"}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
+                                UniversalMobileControlCard(
+                                    accessibilityEnabled = accessOk,
+                                    syncState = syncState,
+                                    onUniversalUiEngineChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setUniversalUiEngineEnabled(v) } },
+                                    onWhatsAppFallbackChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setWhatsAppSmartSearchFallback(v) } },
+                                    onContinuousLiveVadChange = { v -> scope.launch { appGraph?.settingsSyncValidator?.setContinuousLiveVadEnabled(v) } },
+                                    onTogglePackage = { pkg, enabled -> scope.launch { appGraph?.settingsSyncValidator?.setAutomationPackageEnabled(pkg, enabled) } }
+                                )
                                 PermissionsOnboardingSection()
                             }
 
@@ -417,6 +430,12 @@ fun BlueprintSettingsHost(
                                         }
                                     }
                                 }
+                                SyncedPluginsFeedsCard(
+                                    enabledPluginIds = enabledPluginIds,
+                                    pinnedPluginIds = syncState.homePinnedPluginIds,
+                                    onToggleEnabled = { id -> appGraph?.fcPluginStore?.togglePluginEnabled(id) },
+                                    onTogglePinnedOnHome = { id, pinned -> scope.launch { appGraph?.settingsSyncValidator?.setPluginPinnedOnHome(id, pinned) } }
+                                )
                             }
 
                             SettingsCategory.WORKSPACE_FILES -> {
@@ -441,6 +460,7 @@ fun BlueprintSettingsHost(
                             }
 
                             SettingsCategory.SECURITY_PRIVACY -> {
+                                SecurityGatesStatusCard()
                                 GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
                                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Text(
@@ -535,6 +555,39 @@ fun BlueprintSettingsHost(
                                     }
                                 }
                                 CrashDiagnosticsSection()
+                                GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = "System Monitors & Dashboard",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                        Text(
+                                            text = "All 9 advanced monitors (Model Monitor, Phone Monitor, Agent Teams, Research Center, Automation Center, Activity Logs, Diagnostics, Usage Metrics, Workspace) live here to keep Home clean.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Button(
+                                            onClick = onOpenDashboard,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("bp_diagnostics_open_dashboard_button")
+                                        ) {
+                                            Text("Open System Dashboard (12 Sections)", maxLines = 1, softWrap = false)
+                                        }
+                                    }
+                                }
+                                HomeWidgetTogglesSection(
+                                    enabledWidgets = enabledWidgets,
+                                    language = prefs.language,
+                                    onToggle = { widget, enabled ->
+                                        appGraph?.let { graph ->
+                                            scope.launch {
+                                                graph.homeWidgetPreferences.setWidgetEnabled(widget, enabled)
+                                            }
+                                        }
+                                    }
+                                )
                             }
                         }
                     }

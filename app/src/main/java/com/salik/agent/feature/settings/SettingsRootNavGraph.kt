@@ -22,7 +22,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -48,18 +47,15 @@ fun SettingsRootNavGraph(
     renderCategoryContent: @Composable (SettingsCategory) -> Unit
 ) {
     val navController = rememberNavController()
-
-    LaunchedEffect(initialCategory) {
-        if (initialCategory != null) {
-            navController.navigate("settings/${initialCategory.routeKey}") {
-                launchSingleTop = true
-            }
-        }
+    val startRoute = if (initialCategory != null) {
+        "settings/${initialCategory.routeKey}"
+    } else {
+        SETTINGS_ROUTE_HOME
     }
 
     NavHost(
         navController = navController,
-        startDestination = SETTINGS_ROUTE_HOME,
+        startDestination = startRoute,
         modifier = Modifier.fillMaxSize()
     ) {
         composable(SETTINGS_ROUTE_HOME) {
@@ -81,12 +77,18 @@ fun SettingsRootNavGraph(
             val key = backStackEntry.arguments?.getString("categoryKey")
             val category = SettingsCategory.fromRoute(key)
             if (category == null) {
-                navController.popBackStack()
+                if (!navController.popBackStack()) {
+                    onExitSettings?.invoke()
+                }
             } else {
                 SettingsCategoryScaffold(
                     category = category,
                     language = language,
-                    onBack = { navController.popBackStack() }
+                    onBack = {
+                        if (!navController.popBackStack()) {
+                            onExitSettings?.invoke()
+                        }
+                    }
                 ) {
                     renderCategoryContent(category)
                 }

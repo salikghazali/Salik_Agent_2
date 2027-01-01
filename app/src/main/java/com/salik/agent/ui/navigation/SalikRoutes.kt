@@ -184,6 +184,12 @@ enum class SalikDestination(
         selectedIcon = Icons.Filled.GridView,
         unselectedIcon = Icons.Outlined.GridView,
         testTag = "nav_artist_updates"
+    ),
+    MODEL_SELECTION(
+        route = "salik_model_selection",
+        selectedIcon = Icons.Filled.AutoAwesome,
+        unselectedIcon = Icons.Outlined.AutoAwesome,
+        testTag = "nav_model_selection"
     );
 
     fun label(strings: SalikStrings): String = when (this) {
@@ -212,6 +218,7 @@ enum class SalikDestination(
         CUSTOM_NEWS -> "Custom News"
         SPORTS_UPDATES -> "Sports Updates"
         ARTIST_UPDATES -> "Artist Updates"
+        MODEL_SELECTION -> "Model Selection"
     }
 
     companion object {

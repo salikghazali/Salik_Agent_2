@@ -27,6 +27,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
@@ -42,11 +43,13 @@ class GeminiLiveClient(
     private val settingsRepository: SettingsRepository,
     private val liveSessionStore: LiveSessionStore,
     private val toolRegistry: ToolRegistry,
-    private val agentRuntime: AgentRuntime
+    private val agentRuntime: AgentRuntime,
+    private val settingsSyncValidator: com.salik.agent.feature.settings.SettingsSyncValidator? = null
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val okHttp = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
         .pingInterval(20, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
@@ -57,6 +60,7 @@ class GeminiLiveClient(
 
     private var webSocket: WebSocket? = null
     private var reconnectJob: Job? = null
+    private var setupTimeoutJob: Job? = null
     private var idleWatchdogJob: Job? = null
     private var screenShareJob: Job? = null
 
@@ -116,6 +120,8 @@ class GeminiLiveClient(
         setupCompleted = false
         reconnectJob?.cancel()
         reconnectJob = null
+        setupTimeoutJob?.cancel()
+        setupTimeoutJob = null
         idleWatchdogJob?.cancel()
         idleWatchdogJob = null
         stopAllScreenVision()
@@ -125,9 +131,14 @@ class GeminiLiveClient(
         if (!idleTimedOut && errorMessage == null) {
             scope.launch { liveSessionStore.clearHandle() }
         }
+        val nextState = if (!errorMessage.isNullOrBlank()) {
+            LiveConnectionState.ERROR
+        } else {
+            LiveConnectionState.STOPPED
+        }
         _uiState.update {
             it.copy(
-                connectionState = LiveConnectionState.STOPPED,
+                connectionState = nextState,
                 micLevel = 0f,
                 screenSharing = false,
                 screenVisionSource = "",
@@ -282,8 +293,16 @@ class GeminiLiveClient(
             return
         }
 
-        val normalizedModel = UserPreferences.normalizeLiveModel(prefs.liveModel)
+        val rawLiveModel = prefs.liveModel.trim()
+        val normalizedModel = UserPreferences.normalizeLiveModel(rawLiveModel)
         val modelToUse = modelOverride ?: selectLiveModelForAttempt(normalizedModel, reconnectAttempt)
+        val notice = when {
+            rawLiveModel.isNotBlank() && !com.salik.agent.data.remote.ModelFilter.isLiveModelId(rawLiveModel) ->
+                "Model '$rawLiveModel' does not support Live API. Falling back to '$modelToUse'."
+            modelOverride != null ->
+                "Switched Live session to fallback model '$modelOverride'."
+            else -> null
+        }
         lastRequestedModel = modelToUse
         val savedHandle = liveSessionStore.getHandle()
         val effectiveLivePrompt = "${prefs.buildPersonaInstruction()}\n\n$LIVE_SYSTEM_PROMPT"
@@ -301,16 +320,27 @@ class GeminiLiveClient(
             else -> prefs.speechLanguage.promptHint
         }
 
+        val syncState = runCatching { settingsSyncValidator?.currentState() }.getOrNull()
+            ?: com.salik.agent.feature.settings.SettingsSyncState()
+
         val setupFrame = LiveSetupBuilder.buildSetupFrame(
             modelId = modelToUse,
             systemInstruction = effectiveLivePrompt,
             resumptionHandle = savedHandle,
             toolsJson = toolRegistry.toGeminiToolsJson(),
             voiceName = chosenVoice,
-            speechLanguageHint = effectiveSpeechHint
+            speechLanguageHint = effectiveSpeechHint,
+            vadEnabled = syncState.continuousLiveVadEnabled,
+            vadStartSensitivity = syncState.vadStartSensitivity,
+            vadEndSensitivity = syncState.vadEndSensitivity,
+            vadPrefixPaddingMs = syncState.vadPrefixPaddingMs,
+            vadSilenceDurationMs = syncState.vadSilenceDurationMs,
+            inputTranscriptionEnabled = syncState.inputTranscriptionEnabled,
+            outputTranscriptionEnabled = syncState.outputTranscriptionEnabled
         )
 
         setupCompleted = false
+        setupTimeoutJob?.cancel()
         _uiState.update {
             it.copy(
                 connectionState = if (isReconnect) LiveConnectionState.RECONNECTING else LiveConnectionState.CONNECTING,
@@ -318,7 +348,8 @@ class GeminiLiveClient(
                 activeVoiceName = chosenVoice,
                 activeModelId = modelToUse,
                 audioRoute = if (!isReconnect) chosenRoute else it.audioRoute,
-                statusError = null
+                statusError = null,
+                fallbackNotice = notice
             )
         }
 
@@ -331,10 +362,26 @@ class GeminiLiveClient(
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     webSocket.send(setupFrame.toString())
+                    _uiState.update { it.copy(connectionState = LiveConnectionState.SETUP_SENT) }
+                    setupTimeoutJob?.cancel()
+                    setupTimeoutJob = scope.launch {
+                        delay(SETUP_HANDSHAKE_TIMEOUT_MS)
+                        if (shouldStayConnected && !setupCompleted) {
+                            handleSocketTermination(
+                                code = 408,
+                                reason = "Setup handshake timed out after 15s (network or unsupported model)."
+                            )
+                        }
+                    }
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     handleServerJson(webSocket, text)
+                }
+
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    // Gemini Live often sends setupComplete and server JSON as binary UTF-8 frames.
+                    handleServerJson(webSocket, bytes.utf8())
                 }
 
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -393,11 +440,21 @@ class GeminiLiveClient(
     }
 
     private fun handleServerJson(ws: WebSocket, rawJson: String) {
-        val events = LiveMessageParser.parse(rawJson)
+        val events = try {
+            LiveMessageParser.parse(rawJson)
+        } catch (err: Throwable) {
+            stopSession(
+                errorMessage = "Live parse error: ${err.message ?: "invalid JSON frame"}",
+                retryExhausted = false
+            )
+            return
+        }
         for (event in events) {
             when (event) {
                 LiveServerEvent.SetupComplete -> {
                     setupCompleted = true
+                    setupTimeoutJob?.cancel()
+                    setupTimeoutJob = null
                     reconnectAttempt = 0
                     lastActivityMs = System.currentTimeMillis()
                     _uiState.update {
@@ -472,6 +529,11 @@ class GeminiLiveClient(
                         }
                     }
                 }
+                is LiveServerEvent.Error -> {
+                    setupTimeoutJob?.cancel()
+                    val friendly = classifyLiveError(event.code, event.message)
+                    handleSocketTermination(code = event.code, reason = friendly)
+                }
             }
         }
     }
@@ -544,9 +606,23 @@ class GeminiLiveClient(
 
     companion object {
         const val MAX_RECONNECT_ATTEMPTS = 3
+        const val SETUP_HANDSHAKE_TIMEOUT_MS = 15_000L
         val FATAL_CLOSE_CODES = setOf(1003, 1007, 1008, 401, 403, 404)
 
         fun isFatalCloseCode(code: Int?): Boolean = code != null && code in FATAL_CLOSE_CODES
+
+        fun classifyLiveError(code: Int?, rawMessage: String): String {
+            val lower = rawMessage.lowercase()
+            return when {
+                code == 401 || code == 403 || lower.contains("api key") || lower.contains("invalid_argument") && lower.contains("key") ->
+                    "Invalid Gemini API key. Check Settings -> AI Services & Keys."
+                code == 404 || code == 1007 || code == 1008 || lower.contains("not found") || lower.contains("not supported") ->
+                    "Selected model does not support Live API ($rawMessage)."
+                code == 408 || lower.contains("timeout") || lower.contains("network") || lower.contains("unable to resolve") ->
+                    "Network timeout while connecting to Gemini Live: $rawMessage"
+                else -> rawMessage.ifBlank { "Connection error (code=${code ?: "unknown"})." }
+            }
+        }
 
         fun shouldRetryWithAlternateModel(
             isFatal: Boolean,

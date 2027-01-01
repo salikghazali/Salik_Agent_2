@@ -6,8 +6,10 @@ import org.json.JSONObject
 enum class LiveConnectionState {
     IDLE,
     CONNECTING,
+    SETUP_SENT,
     CONNECTED,
     RECONNECTING,
+    ERROR,
     STOPPED
 }
 
@@ -39,7 +41,8 @@ data class LiveUiState(
     val lastCloseCode: Int? = null,
     val retryExhausted: Boolean = false,
     val screenVisionSource: String = "",
-    val statusError: String? = null
+    val statusError: String? = null,
+    val fallbackNotice: String? = null
 )
 
 data class LiveToolCall(
@@ -58,6 +61,7 @@ sealed interface LiveServerEvent {
     data class GoAway(val timeLeftRaw: String) : LiveServerEvent
     data class ResumptionHandle(val handle: String, val resumable: Boolean) : LiveServerEvent
     data class ToolCalls(val calls: List<LiveToolCall>) : LiveServerEvent
+    data class Error(val code: Int?, val message: String) : LiveServerEvent
 }
 
 /**
@@ -82,7 +86,14 @@ object LiveSetupBuilder {
         voiceName: String = "Puck",
         compressionTriggerTokens: Int = 25_000,
         compressionTargetTokens: Int = 12_800,
-        speechLanguageHint: String = ""
+        speechLanguageHint: String = "",
+        vadEnabled: Boolean = true,
+        vadStartSensitivity: String = "START_SENSITIVITY_HIGH",
+        vadEndSensitivity: String = "END_SENSITIVITY_LOW",
+        vadPrefixPaddingMs: Int = 300,
+        vadSilenceDurationMs: Int = 800,
+        inputTranscriptionEnabled: Boolean = true,
+        outputTranscriptionEnabled: Boolean = true
     ): JSONObject {
         val fullModel = if (modelId.startsWith("models/")) modelId else "models/$modelId"
         val cleanVoice = voiceName.trim().ifEmpty { "Puck" }
@@ -113,8 +124,18 @@ object LiveSetupBuilder {
                     JSONArray().put(JSONObject().put("text", effectiveInstruction))
                 )
             )
-            .put("inputAudioTranscription", JSONObject())
-            .put("outputAudioTranscription", JSONObject())
+            .put(
+                "realtimeInputConfig",
+                JSONObject().put(
+                    "automaticActivityDetection",
+                    JSONObject()
+                        .put("disabled", !vadEnabled)
+                        .put("startOfSpeechSensitivity", vadStartSensitivity)
+                        .put("endOfSpeechSensitivity", vadEndSensitivity)
+                        .put("prefixPaddingMs", vadPrefixPaddingMs)
+                        .put("silenceDurationMs", vadSilenceDurationMs)
+                )
+            )
             .put(
                 "sessionResumption",
                 if (!resumptionHandle.isNullOrBlank()) {
@@ -133,6 +154,12 @@ object LiveSetupBuilder {
                     )
             )
 
+        if (inputTranscriptionEnabled) {
+            setup.put("inputAudioTranscription", JSONObject())
+        }
+        if (outputTranscriptionEnabled) {
+            setup.put("outputAudioTranscription", JSONObject())
+        }
         if (toolsJson != null && toolsJson.length() > 0) {
             setup.put("tools", toolsJson)
         }
@@ -187,6 +214,12 @@ object LiveMessageParser {
 
         if (root.has("setupComplete")) {
             events.add(LiveServerEvent.SetupComplete)
+        }
+
+        root.optJSONObject("error")?.let { errObj ->
+            val code = if (errObj.has("code")) errObj.optInt("code") else null
+            val message = errObj.optString("message").ifBlank { errObj.optString("status", "Live server error") }
+            events.add(LiveServerEvent.Error(code = code, message = message))
         }
 
         root.optJSONObject("sessionResumptionUpdate")?.let { update ->

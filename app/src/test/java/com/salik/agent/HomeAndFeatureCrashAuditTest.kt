@@ -183,6 +183,7 @@ class HomeAndFeatureCrashAuditTest {
     @Test
     fun homeDashboard_showsActivityLogsAndAllQuickActionsTriggerCallbacks() {
         EncryptedLogExporter.record("AuditTest", "Dashboard ready")
+        var chatClicked = false
         var financeClicked = false
         var liveClicked = false
         var servicesClicked = false
@@ -192,7 +193,7 @@ class HomeAndFeatureCrashAuditTest {
             CompositionLocalProvider(LocalSalikStrings provides stringsFor(AppLanguage.ENGLISH)) {
                 SalikTheme(language = AppLanguage.ENGLISH) {
                     HomeDashboardScreen(
-                        onOpenChat = {},
+                        onOpenChat = { chatClicked = true },
                         onOpenLive = { liveClicked = true },
                         onOpenTasks = {},
                         onOpenRoom = {},
@@ -209,8 +210,9 @@ class HomeAndFeatureCrashAuditTest {
         composeRule.onNodeWithTag("home_live_voice_card").performScrollTo().performClick()
         composeRule.onNodeWithTag("home_open_services").performScrollTo().performClick()
         composeRule.onNodeWithTag("home_settings_avatar").performScrollTo().performClick()
-        composeRule.onNodeWithTag("home_recent_activity_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("home_ask_salik_button").performScrollTo().performClick()
 
+        assertTrue(chatClicked)
         assertTrue(financeClicked)
         assertTrue(liveClicked)
         assertTrue(servicesClicked)

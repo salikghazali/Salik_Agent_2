@@ -232,6 +232,7 @@ fun LiveScreen(
     }
 
     val isActive = session.connectionState == LiveConnectionState.CONNECTING ||
+        session.connectionState == LiveConnectionState.SETUP_SENT ||
         session.connectionState == LiveConnectionState.CONNECTED ||
         session.connectionState == LiveConnectionState.RECONNECTING
 
@@ -255,6 +256,11 @@ fun LiveScreen(
             MaterialTheme.colorScheme.primaryContainer,
             MaterialTheme.colorScheme.onPrimaryContainer
         )
+        session.connectionState == LiveConnectionState.SETUP_SENT -> Triple(
+            "Handshake…",
+            MaterialTheme.colorScheme.secondaryContainer,
+            MaterialTheme.colorScheme.onSecondaryContainer
+        )
         session.connectionState == LiveConnectionState.CONNECTING -> Triple(
             strings.liveStatusConnecting,
             MaterialTheme.colorScheme.secondaryContainer,
@@ -264,6 +270,11 @@ fun LiveScreen(
             strings.liveStatusReconnecting,
             MaterialTheme.colorScheme.tertiaryContainer,
             MaterialTheme.colorScheme.onTertiaryContainer
+        )
+        session.connectionState == LiveConnectionState.ERROR -> Triple(
+            "Error",
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer
         )
         session.connectionState == LiveConnectionState.STOPPED -> Triple(
             strings.liveStatusStopped,
@@ -430,6 +441,22 @@ fun LiveScreen(
                             color = MaterialTheme.colorScheme.tertiary
                         )
                     }
+                    session.fallbackNotice?.let { notice ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("live_fallback_notice")
+                        ) {
+                            Text(
+                                text = notice,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
                     session.statusError?.let { err ->
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -545,7 +572,7 @@ fun LiveScreen(
                                 Icon(Icons.Outlined.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = if (hasMicPermission) "Start Hands-Free Voice" else "Enable Mic",
+                                    text = if (hasMicPermission) "Start Live Voice (Auto-VAD)" else "Enable Mic",
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis

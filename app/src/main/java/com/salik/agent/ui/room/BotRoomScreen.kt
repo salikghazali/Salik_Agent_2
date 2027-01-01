@@ -73,7 +73,9 @@ fun BotRoomScreen(
     onOpenTools: () -> Unit,
     onOpenTelegram: () -> Unit = onOpenSettings,
     onOpenServices: () -> Unit = onOpenSettings,
-    onOpenDashboard: () -> Unit = onOpenTasks
+    onOpenDashboard: () -> Unit = onOpenTasks,
+    onOpenPersonality: () -> Unit = onOpenSettings,
+    onOpenModelSelection: () -> Unit = onOpenSettings
 ) {
     val context = LocalContext.current
     val appGraph = (context.applicationContext as SalikApp).appGraph
@@ -292,21 +294,19 @@ fun BotRoomScreen(
                     )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                RoomRow("My Personality", personaLabel, onOpenSettings)
+                RoomRow("My Personality", personaLabel, onOpenPersonality, "room_row_personality")
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                RoomRow("Voice Output & Live", "Gemini Live", onOpenLive)
+                RoomRow("Voice Output & Live", "Gemini Live", onOpenLive, "room_row_voice_live")
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                RoomRow("Model Selection", prefs.textModel, onOpenSettings)
+                RoomRow("Model Selection", prefs.textModel, onOpenModelSelection, "room_row_model_selection")
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                RoomRow("AI Services & Keys", "18 providers", onOpenServices)
+                RoomRow("AI Services & Keys", "18 providers", onOpenServices, "room_row_ai_services")
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                RoomRow("Tool Management", "${appGraph.toolRegistry.listAll().size} tools", onOpenTools)
+                RoomRow("Tool Management", "${appGraph.toolRegistry.listAll().size} tools", onOpenTools, "room_row_tools")
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                RoomRow("Telegram Bot", "Remote Control", onOpenTelegram)
+                RoomRow("Telegram Bot", "Remote Control", onOpenTelegram, "room_row_telegram")
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                RoomRow("System Dashboard", "12 sections", onOpenDashboard)
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                RoomRow("All Settings", "3 Languages", onOpenSettings)
+                RoomRow("System Dashboard", "12 sections", onOpenDashboard, "room_row_dashboard")
             }
 
             Spacer(modifier = Modifier.height(114.dp))
@@ -318,12 +318,16 @@ fun BotRoomScreen(
 private fun RoomRow(
     title: String,
     value: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    testTag: String = ""
 ) {
     Surface(
         onClick = onClick,
         color = androidx.compose.ui.graphics.Color.Transparent,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .then(if (testTag.isNotEmpty()) Modifier.testTag(testTag) else Modifier)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),

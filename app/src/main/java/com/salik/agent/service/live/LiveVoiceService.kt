@@ -153,6 +153,7 @@ class LiveVoiceService : Service() {
         stateJob = serviceScope.launch {
             liveClient.uiState.collect { st ->
                 val isActive = st.connectionState == LiveConnectionState.CONNECTING ||
+                    st.connectionState == LiveConnectionState.SETUP_SENT ||
                     st.connectionState == LiveConnectionState.CONNECTED ||
                     st.connectionState == LiveConnectionState.RECONNECTING
                 assistantBubble.setLiveActive(
@@ -160,7 +161,9 @@ class LiveVoiceService : Service() {
                     muted = st.muted,
                     screenSharing = st.screenSharing
                 )
-                if (st.connectionState == LiveConnectionState.STOPPED) {
+                if (st.connectionState == LiveConnectionState.STOPPED ||
+                    st.connectionState == LiveConnectionState.ERROR
+                ) {
                     runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                     stopSelf()
                 } else {

@@ -24,14 +24,20 @@ import kotlin.coroutines.resume
 
 class SalikAccessibilityService : AccessibilityService() {
 
+    lateinit var universalEngine: com.salik.agent.automation.UniversalUiEngine
+        private set
+
     override fun onServiceConnected() {
         super.onServiceConnected()
+        universalEngine = com.salik.agent.automation.UniversalUiEngine(this)
         instance = this
         _isConnected.value = true
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Snapshots are pulled on demand by agent tools to save battery and memory.
+        if (::universalEngine.isInitialized) {
+            universalEngine.onAccessibilityEvent(event)
+        }
     }
 
     override fun onInterrupt() {

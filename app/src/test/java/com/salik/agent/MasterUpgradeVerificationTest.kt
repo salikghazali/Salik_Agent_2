@@ -411,8 +411,8 @@ class MasterUpgradeVerificationTest {
         composeRule.onNodeWithTag("chat_topbar_live_button").assertIsDisplayed()
         composeRule.onNodeWithTag("composer_model_badge").assertIsDisplayed()
         composeRule.onNodeWithTag("chat_plus_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("chat_attach_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("chat_gallery_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("chat_attach_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("chat_gallery_button").assertDoesNotExist()
         composeRule.onNodeWithTag("chat_mic_dictate_button").assertIsDisplayed()
     }
 }

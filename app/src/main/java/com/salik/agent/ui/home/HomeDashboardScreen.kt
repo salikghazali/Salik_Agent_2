@@ -180,6 +180,16 @@ fun HomeDashboardScreen(
         }
     }
 
+    val liveSession by appGraph.liveClient.uiState.collectAsStateWithLifecycle()
+    val liveStatusLabel = when (liveSession.connectionState) {
+        com.salik.agent.service.live.LiveConnectionState.CONNECTED -> "Live ●"
+        com.salik.agent.service.live.LiveConnectionState.CONNECTING,
+        com.salik.agent.service.live.LiveConnectionState.SETUP_SENT,
+        com.salik.agent.service.live.LiveConnectionState.RECONNECTING -> "Connecting…"
+        com.salik.agent.service.live.LiveConnectionState.ERROR -> "Retry Live"
+        else -> "Gemini Live"
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -191,11 +201,11 @@ fun HomeDashboardScreen(
                 .fillMaxSize()
                 .widthIn(max = 640.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 10.dp),
+                .padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Top bar with circular white buttons and black avatar pill
+            // 1. Clean Top Header (Room / Status dot / Settings Avatar)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -217,291 +227,117 @@ fun HomeDashboardScreen(
                         )
                     }
                 }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+
+                // Compact brand + status dot pill
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = glass.cardFill,
+                    shadowElevation = if (glass.isDark) 0.dp else 3.dp
                 ) {
-                    Surface(
-                        onClick = onOpenTasks,
-                        shape = CircleShape,
-                        color = glass.cardFill,
-                        shadowElevation = if (glass.isDark) 0.dp else 4.dp,
-                        modifier = Modifier.size(48.dp).testTag("home_tasks_button")
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Outlined.Notifications,
-                                contentDescription = "Open Tasks",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .background(
+                                    color = if (hasKey) PastelMintInk else MaterialTheme.colorScheme.error,
+                                    shape = CircleShape
+                                )
+                        )
+                        Text(
+                            text = "${prefs.assistantName} Agent",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
-                    Surface(
-                        onClick = onOpenSettings,
-                        shape = CircleShape,
-                        color = glass.ctaFill,
-                        modifier = Modifier.size(48.dp).testTag("home_settings_avatar")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = initials,
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = glass.ctaContent
-                            )
-                        }
+                }
+
+                Surface(
+                    onClick = onOpenSettings,
+                    shape = CircleShape,
+                    color = glass.ctaFill,
+                    modifier = Modifier.size(48.dp).testTag("home_settings_avatar")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = initials,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = glass.ctaContent
+                        )
                     }
                 }
             }
 
-            // Brand pill
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = glass.cardFill,
-                shadowElevation = if (glass.isDark) 0.dp else 4.dp
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    SalikMiniAvatar(size = 24.dp)
-                    Text(
-                        text = "${prefs.assistantName} Agent",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            // Hero greeting
-            val greeting = when (prefs.language) {
-                AppLanguage.URDU -> buildAnnotatedString {
-                    append("خوش آمدید، ${prefs.assistantName} آپ کے ")
-                    withStyle(SpanStyle(color = moodColor.accent)) { append("اینڈرائیڈ فون") }
-                    append(" کا رہنما")
-                }
-                AppLanguage.HINDI -> buildAnnotatedString {
-                    append("नमस्ते, ${prefs.assistantName} आपके ")
-                    withStyle(SpanStyle(color = moodColor.accent)) { append("Android फ़ोन") }
-                    append(" का गाइड")
-                }
-                AppLanguage.ENGLISH -> buildAnnotatedString {
-                    append("Hi ${prefs.assistantName}, AI Guides\nYour ")
-                    withStyle(SpanStyle(color = moodColor.accent)) { append("Android Phone") }
-                }
+            // 2. Clean Header Title + Mascot
+            val headerTitle = when (prefs.language) {
+                AppLanguage.URDU -> "آپ کا اینڈرائیڈ فون"
+                AppLanguage.HINDI -> "आपका Android फ़ोन"
+                AppLanguage.ENGLISH -> "Your Android Phone"
             }
             Text(
-                text = greeting,
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.Bold,
-                    lineHeight = 34.sp
-                ),
+                text = headerTitle,
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onBackground,
                 textAlign = TextAlign.Center
             )
 
-            // Animated glowing speech-bubble Salik Bot Icon + live voice wave animation
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            AuroraRobotOrb(
+                size = 152.dp,
+                mood = if (hasKey) RobotMood.IDLE else RobotMood.LISTENING,
+                onBadgeClick = { showVoiceOverlay = true },
+                onOrbClick = { showVoiceOverlay = true }
+            )
+
+            // 3. Prominent Right-Aligned Gemini Live Status Pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
             ) {
-                AuroraRobotOrb(
-                    size = 156.dp,
-                    mood = if (hasKey) RobotMood.IDLE else RobotMood.LISTENING,
-                    onBadgeClick = { showVoiceOverlay = true },
-                    onOrbClick = { showVoiceOverlay = true }
-                )
                 Surface(
-                    onClick = { showVoiceOverlay = true },
+                    onClick = onOpenLive,
                     shape = RoundedCornerShape(999.dp),
-                    color = glass.cardFill,
-                    shadowElevation = if (glass.isDark) 0.dp else 3.dp,
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("home_voice_wave_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        AuroraVoiceWaveform(
-                            isActive = true,
-                            audioLevel = 0.45f,
-                            barCount = 9,
-                            maxBarHeight = 22.dp,
-                            barWidth = 3.dp
-                        )
-                        Text(
-                            text = when (prefs.language) {
-                                AppLanguage.URDU -> "بول کر حکم دیں"
-                                AppLanguage.HINDI -> "बोलकर कमांड दें"
-                                AppLanguage.ENGLISH -> "Tap to Speak"
-                            },
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-
-            // Phone Overview Card with Semicircular Readiness Gauge
-            GlassCard(
-                cornerRadius = 26.dp,
-                contentPadding = PaddingValues(20.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = when (prefs.language) {
-                            AppLanguage.URDU -> "فون کا جائزہ"
-                            AppLanguage.HINDI -> "फ़ोन अवलोकन"
-                            AppLanguage.ENGLISH -> "Phone Overview"
-                        },
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Surface(
-                        onClick = onOpenTasks,
-                        shape = CircleShape,
-                        color = glass.ctaFill,
-                        modifier = Modifier.size(48.dp).testTag("home_overview_open")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Outlined.NorthEast,
-                                contentDescription = "Open Tasks",
-                                tint = glass.ctaContent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Live individual setup signals (replaces synthetic weighted readiness score)
-                Column(
+                    color = if (liveSession.connectionState == com.salik.agent.service.live.LiveConnectionState.CONNECTED) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        glass.cardFill
+                    },
+                    shadowElevation = if (glass.isDark) 0.dp else 4.dp,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp)
-                        .testTag("home_setup_signals_section"),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .heightIn(min = 48.dp)
+                        .testTag("home_live_voice_card")
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Icon(
+                            imageVector = Icons.Outlined.GraphicEq,
+                            contentDescription = "Gemini Live",
+                            tint = if (liveSession.connectionState == com.salik.agent.service.live.LiveConnectionState.ERROR) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                moodColor.accent
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
                         Text(
-                            text = strings.v110.homeSetupSignalsTitle,
+                            text = liveStatusLabel,
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = String.format(strings.v110.homeLastCheckedFormat, checkedTimeText),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SetupSignalChip(
-                            label = strings.v110.homeSignalApiKey,
-                            statusText = if (hasKey) strings.v110.homeSignalOk else strings.v110.homeSignalNeedsAttention,
-                            isReady = hasKey,
-                            testTag = "home_signal_api_key"
-                        )
-                        SetupSignalChip(
-                            label = strings.v110.homeSignalAccessibility,
-                            statusText = if (hasAccessibility) strings.v110.homeSignalOk else strings.v110.homeSignalNeedsAttention,
-                            isReady = hasAccessibility,
-                            testTag = "home_signal_accessibility"
-                        )
-                        SetupSignalChip(
-                            label = strings.v110.homeSignalOverlay,
-                            statusText = if (hasOverlay) strings.v110.homeSignalOk else strings.v110.homeSignalNeedsAttention,
-                            isReady = hasOverlay,
-                            testTag = "home_signal_overlay"
-                        )
-                        SetupSignalChip(
-                            label = strings.v110.homeSignalMic,
-                            statusText = if (hasMic) strings.v110.homeSignalOk else strings.v110.homeSignalNeedsAttention,
-                            isReady = hasMic,
-                            testTag = "home_signal_mic"
-                        )
-                        SetupSignalChip(
-                            label = strings.v110.homeSignalNotifications,
-                            statusText = if (hasNotif) strings.v110.homeSignalOk else strings.v110.homeSignalNeedsAttention,
-                            isReady = hasNotif,
-                            testTag = "home_signal_notifications"
-                        )
-                        SetupSignalChip(
-                            label = strings.v110.homeSignalBattery,
-                            statusText = batteryPercent?.let { "$it%" } ?: strings.v110.homeSignalUnavailable,
-                            isReady = (batteryPercent ?: -1) >= 20,
-                            isUnavailable = batteryPercent == null,
-                            testTag = "home_signal_battery"
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                // 3 Pastel Stat Tiles
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    PastelStatTile(
-                        title = when (prefs.language) {
-                            AppLanguage.URDU -> "بیٹری"
-                            AppLanguage.HINDI -> "बैटरी"
-                            AppLanguage.ENGLISH -> "Battery"
-                        },
-                        value = batteryPercent?.toString() ?: strings.v110.homeBatteryUnavailable,
-                        unit = if (batteryPercent != null) "%" else "",
-                        icon = Icons.Outlined.BatteryChargingFull,
-                        bgColor = if (glass.isDark) Color(0xFF3A1E2D) else PastelPinkBg,
-                        iconTint = PastelPinkInk,
-                        modifier = Modifier.weight(1f).testTag("home_battery_tile")
-                    )
-                    PastelStatTile(
-                        title = when (prefs.language) {
-                            AppLanguage.URDU -> "ٹولز"
-                            AppLanguage.HINDI -> "टूल्स"
-                            AppLanguage.ENGLISH -> "Tools"
-                        },
-                        value = "$toolCount",
-                        unit = "on",
-                        icon = Icons.Outlined.Memory,
-                        bgColor = if (glass.isDark) Color(0xFF28234A) else PastelLavenderBg,
-                        iconTint = PastelLavenderInk,
-                        modifier = Modifier.weight(1f)
-                    )
-                    PastelStatTile(
-                        title = when (prefs.language) {
-                            AppLanguage.URDU -> "تحفظ"
-                            AppLanguage.HINDI -> "सुरक्षा"
-                            AppLanguage.ENGLISH -> "Safety"
-                        },
-                        value = "R0-R5",
-                        unit = "",
-                        icon = Icons.Outlined.Shield,
-                        bgColor = if (glass.isDark) Color(0xFF173428) else PastelMintBg,
-                        iconTint = PastelMintInk,
-                        modifier = Modifier.weight(1f)
-                    )
                 }
             }
 
-            // Live Active Task banner (with per-task Stop & Stop All)
+            // 4. Active Task Banner ONLY when a task is running
             if (activeTasks.isNotEmpty()) {
                 ActiveTaskBannerCard(
                     activeTasks = activeTasks,
@@ -512,7 +348,7 @@ fun HomeDashboardScreen(
                 )
             }
 
-            // Live Pending Approvals banner
+            // Pending Approvals Banner ONLY when waiting approval
             if (pendingApprovals.isNotEmpty()) {
                 ApprovalsWaitingBannerCard(
                     approvals = pendingApprovals,
@@ -521,162 +357,50 @@ fun HomeDashboardScreen(
                 )
             }
 
-            // Quick Gemini Live Voice launcher card
-            Surface(
-                onClick = onOpenLive,
-                shape = RoundedCornerShape(22.dp),
-                color = glass.cardFill,
-                shadowElevation = if (glass.isDark) 0.dp else 4.dp,
+            // 5. Primary Ask Salik / Chat Pill Button
+            Button(
+                onClick = onOpenChat,
+                shape = RoundedCornerShape(28.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = glass.ctaFill,
+                    contentColor = glass.ctaContent
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 64.dp)
-                    .testTag("home_live_voice_card")
+                    .heightIn(min = 56.dp)
+                    .testTag("home_ask_salik_button")
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    PastelIconBadge(
-                        icon = Icons.Outlined.GraphicEq,
-                        backgroundColor = if (glass.isDark) Color(0xFF1C2E4A) else PastelSkyBg,
-                        iconTint = PastelSkyInk
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = when (prefs.language) {
-                                AppLanguage.URDU -> "جیمنائی لائیو آواز"
-                                AppLanguage.HINDI -> "Gemini लाइव आवाज़"
-                                AppLanguage.ENGLISH -> "Gemini Live Voice"
-                            },
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = when (prefs.language) {
-                                AppLanguage.URDU -> "ریئل ٹائم دوطرفہ گفتگو اور اسکرین شیئر"
-                                AppLanguage.HINDI -> "रीयल-टाइम दो-तरफ़ा बातचीत और स्क्रीन शेयर"
-                                AppLanguage.ENGLISH -> "Full-duplex voice & live screen sharing"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.Outlined.NorthEast,
-                        contentDescription = null,
-                        tint = AuroraLavender,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Outlined.AutoAwesome,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.size(10.dp))
+                Text(
+                    text = when (prefs.language) {
+                        AppLanguage.URDU -> "سالک سے پوچھیں / چیٹ"
+                        AppLanguage.HINDI -> "सालिक से पूछें / चैट"
+                        AppLanguage.ENGLISH -> "Ask Salik / Chat"
+                    },
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = 1
+                )
             }
 
-            // Quick Controls: Phone, Local Apps, Cloud & Telegram
+            // 6. Minimal 2 Essential Shortcuts (Finance & AI Services)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
-                    onClick = { showVoiceOverlay = true },
-                    shape = RoundedCornerShape(20.dp),
-                    color = glass.cardFill,
-                    shadowElevation = if (glass.isDark) 0.dp else 3.dp,
-                    modifier = Modifier.weight(1f).heightIn(min = 78.dp).testTag("quick_phone_control")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        PastelIconBadge(
-                            icon = Icons.Outlined.GraphicEq,
-                            backgroundColor = if (glass.isDark) Color(0xFF1C2E4A) else PastelSkyBg,
-                            iconTint = PastelSkyInk,
-                            size = 34.dp
-                        )
-                        Text(
-                            text = when (prefs.language) {
-                                AppLanguage.URDU -> "فون کنٹرول"
-                                AppLanguage.HINDI -> "फ़ोन कंट्रोल"
-                                AppLanguage.ENGLISH -> "Phone"
-                            },
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
-                        )
-                    }
-                }
-                Surface(
-                    onClick = onOpenTools,
-                    shape = RoundedCornerShape(20.dp),
-                    color = glass.cardFill,
-                    shadowElevation = if (glass.isDark) 0.dp else 3.dp,
-                    modifier = Modifier.weight(1f).heightIn(min = 78.dp).testTag("quick_local_apps_control")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        PastelIconBadge(
-                            icon = Icons.Outlined.Memory,
-                            backgroundColor = if (glass.isDark) Color(0xFF28234A) else PastelLavenderBg,
-                            iconTint = PastelLavenderInk,
-                            size = 34.dp
-                        )
-                        Text(
-                            text = when (prefs.language) {
-                                AppLanguage.URDU -> "لوکل ایپس"
-                                AppLanguage.HINDI -> "लोकल ऐप्स"
-                                AppLanguage.ENGLISH -> "Local Apps"
-                            },
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
-                        )
-                    }
-                }
-                Surface(
-                    onClick = onOpenTelegram,
-                    shape = RoundedCornerShape(20.dp),
-                    color = glass.cardFill,
-                    shadowElevation = if (glass.isDark) 0.dp else 3.dp,
-                    modifier = Modifier.weight(1f).heightIn(min = 78.dp).testTag("quick_cloud_telegram_control")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        PastelIconBadge(
-                            icon = Icons.Outlined.AutoAwesome,
-                            backgroundColor = if (glass.isDark) Color(0xFF173428) else PastelMintBg,
-                            iconTint = PastelMintInk,
-                            size = 34.dp
-                        )
-                        Text(
-                            text = if (tgState.running) "Telegram On" else "Cloud / Bot",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
-            // Private Finance & AI Services row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Surface(
                     onClick = onOpenFinance,
                     shape = RoundedCornerShape(20.dp),
                     color = glass.cardFill,
                     shadowElevation = if (glass.isDark) 0.dp else 3.dp,
-                    modifier = Modifier.weight(1f).heightIn(min = 66.dp).testTag("home_open_finance")
+                    modifier = Modifier.weight(1f).heightIn(min = 60.dp).testTag("home_open_finance")
                 ) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -684,12 +408,13 @@ fun HomeDashboardScreen(
                             icon = Icons.Outlined.Shield,
                             backgroundColor = if (glass.isDark) Color(0xFF173428) else PastelMintBg,
                             iconTint = PastelMintInk,
-                            size = 34.dp
+                            size = 32.dp
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Finance", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), maxLines = 1)
-                            Text("Local SMS", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                        }
+                        Text(
+                            text = "Finance",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1
+                        )
                     }
                 }
                 Surface(
@@ -697,10 +422,10 @@ fun HomeDashboardScreen(
                     shape = RoundedCornerShape(20.dp),
                     color = glass.cardFill,
                     shadowElevation = if (glass.isDark) 0.dp else 3.dp,
-                    modifier = Modifier.weight(1f).heightIn(min = 66.dp).testTag("home_open_services")
+                    modifier = Modifier.weight(1f).heightIn(min = 60.dp).testTag("home_open_services")
                 ) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -708,92 +433,19 @@ fun HomeDashboardScreen(
                             icon = Icons.Outlined.AutoAwesome,
                             backgroundColor = if (glass.isDark) Color(0xFF28234A) else PastelLavenderBg,
                             iconTint = PastelLavenderInk,
-                            size = 34.dp
+                            size = 32.dp
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(strings.v110.navServices, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), maxLines = 1)
-                            Text(
-                                text = String.format(strings.v110.homeServicesProvidersFormat, servicesCount),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
+                        Text(
+                            text = strings.v110.navServices,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1
+                        )
                     }
                 }
             }
 
-            // Real-Time System, Local Automations & Cloud Services Status Card
-            LiveSystemCloudStatusCard(
-                context = context,
-                language = prefs.language,
-                toolCount = toolCount,
-                activeGeminiKeys = vault.activeGeminiKeyCount,
-                totalGeminiKeys = vault.geminiKeys.size,
-                telegramRunning = tgState.running,
-                onOpenKeyVault = onOpenKeyVault,
-                onOpenVoiceVisualizer = onOpenVoiceVisualizer
-            )
-
-            // Quick Actions 2x4 Dashboard Grid (Call, SMS, Flashlight, Alarm, Status, Smart Home, Calendar, Voice)
-            QuickActionsDashboardGrid(
-                context = context,
-                language = prefs.language,
-                onVoiceCommand = { showVoiceOverlay = true },
-                onRunPrompt = onRunVoicePrompt
-            )
-
-            // Recent Activity Logs Card (live telemetry + agent status)
-            RecentActivityLogsCard(
-                language = prefs.language,
-                onOpenTasks = onOpenTasks
-            )
-
-            // Progressive disclosure advanced widgets (all 9 hidden by default until toggled in Settings -> General)
-            if (enabledHomeWidgets.isNotEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("home_enabled_widgets_section"),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    com.salik.agent.feature.home.HomeWidgetType.entries
-                        .filter { it in enabledHomeWidgets }
-                        .forEach { widget ->
-                            Surface(
-                                onClick = onOpenDashboard,
-                                shape = RoundedCornerShape(20.dp),
-                                color = glass.cardFill,
-                                shadowElevation = if (glass.isDark) 0.dp else 3.dp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 56.dp)
-                                    .testTag("home_widget_card_${widget.key}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = widget.titleFor(prefs.language),
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Outlined.NorthEast,
-                                        contentDescription = widget.titleFor(prefs.language),
-                                        tint = AuroraLavender,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                }
-            }
-
-            // Bottom clearance for floating pill navigation bar
-            Spacer(modifier = Modifier.height(116.dp))
+            // Clearance for fixed 80dp floating pill bottom navigation bar
+            Spacer(modifier = Modifier.height(108.dp))
         }
     }
 

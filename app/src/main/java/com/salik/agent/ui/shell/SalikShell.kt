@@ -137,7 +137,10 @@ fun SalikShell(
                             onOpenLive = { navController.navigate(SalikDestination.LIVE.route) },
                             onOpenTasks = { navController.navigate(SalikDestination.TASKS.route) },
                             onOpenRoom = { navigateTo(SalikDestination.ROOM) },
-                            onOpenSettings = { navController.navigate(SalikDestination.SETTINGS.route) },
+                            onOpenSettings = {
+                                pendingSettingsCategory = null
+                                navController.navigate(SalikDestination.SETTINGS.route)
+                            },
                             onOpenTelegram = { navController.navigate(SalikDestination.TELEGRAM.route) },
                             onOpenTools = { navController.navigate(SalikDestination.TOOLS.route) },
                             onOpenKeyVault = { navController.navigate(SalikDestination.KEY_VAULT.route) },
@@ -224,14 +227,74 @@ fun SalikShell(
                     }
                     composable(SalikDestination.ROOM.route) {
                         BotRoomScreen(
-                            onOpenSettings = { navController.navigate(SalikDestination.SETTINGS.route) },
+                            onOpenSettings = {
+                                pendingSettingsCategory = null
+                                navController.navigate(SalikDestination.SETTINGS.route)
+                            },
                             onOpenLive = { navController.navigate(SalikDestination.LIVE.route) },
                             onOpenAgents = { navController.navigate(SalikDestination.AGENTS.route) },
                             onOpenTasks = { navController.navigate(SalikDestination.TASKS.route) },
                             onOpenTools = { navController.navigate(SalikDestination.TOOLS.route) },
                             onOpenTelegram = { navController.navigate(SalikDestination.TELEGRAM.route) },
                             onOpenServices = { navController.navigate(SalikDestination.SERVICES.route) },
-                            onOpenDashboard = { navController.navigate(SalikDestination.BLUEPRINT_DASHBOARD.route) }
+                            onOpenDashboard = {
+                                pendingDashboardSection = DashboardSection.TASK_CENTER
+                                navController.navigate(SalikDestination.BLUEPRINT_DASHBOARD.route)
+                            },
+                            onOpenPersonality = {
+                                pendingSettingsCategory = SettingsCategory.GENERAL
+                                navController.navigate(SalikDestination.SETTINGS.route)
+                            },
+                            onOpenModelSelection = {
+                                navController.navigate(SalikDestination.MODEL_SELECTION.route)
+                            }
+                        )
+                    }
+                    composable(SalikDestination.MODEL_SELECTION.route) {
+                        val prefs by appGraph.settingsRepository.preferencesFlow.collectAsStateWithLifecycle(
+                            com.salik.agent.data.model.UserPreferences()
+                        )
+                        val cloudOptions = remember {
+                            (com.salik.agent.data.remote.ModelFilter.VERIFIED_GEMINI_TEXT_INFO +
+                                com.salik.agent.data.remote.ModelFilter.VERIFIED_GEMINI_LIVE_INFO).map { info ->
+                                com.salik.agent.feature.settings.ModelOption(
+                                    id = info.id,
+                                    displayName = info.displayName,
+                                    subtitle = info.description,
+                                    isLocal = false,
+                                    isInstalled = true,
+                                    supportsLive = info.supportedMethods.contains("bidiGenerateContent")
+                                )
+                            }
+                        }
+                        val localOptions = remember(appGraph) {
+                            val dir = com.salik.agent.data.localai.LocalModelCatalog.modelsDir(appGraph.app)
+                            com.salik.agent.data.localai.LocalModelCatalog.models.map { spec ->
+                                val f = java.io.File(dir, spec.fileName)
+                                com.salik.agent.feature.settings.ModelOption(
+                                    id = spec.modelKey,
+                                    displayName = spec.displayName,
+                                    subtitle = "${spec.approxSizeMb} MB · ${spec.family}",
+                                    isLocal = true,
+                                    isInstalled = f.exists() && f.length() > 1024L,
+                                    supportsLive = false
+                                )
+                            }
+                        }
+                        com.salik.agent.feature.settings.ModelSelectionScreen(
+                            cloudModels = cloudOptions,
+                            localModels = localOptions,
+                            selectedModelId = prefs.textModel,
+                            onSelectModel = { option ->
+                                shellScope.launch {
+                                    if (option.supportsLive) {
+                                        appGraph.settingsRepository.setLiveModel(option.id)
+                                    } else {
+                                        appGraph.settingsRepository.setTextModel(option.id)
+                                    }
+                                }
+                            },
+                            onBack = safePopBack
                         )
                     }
                     composable(SalikDestination.LIVE.route) {
@@ -602,7 +665,7 @@ private fun FloatingPillNavBar(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(64.dp),
+            .height(80.dp),
         shape = RoundedCornerShape(999.dp),
         color = glass.cardFill,
         shadowElevation = if (glass.isDark) 0.dp else 12.dp

@@ -78,8 +78,6 @@ class ChatComposerClickTest {
 
         val expectedTags = listOf(
             "chat_plus_button",
-            "chat_attach_button",
-            "chat_gallery_button",
             "chat_mic_dictate_button",
             "chat_send_button"
         )
@@ -90,11 +88,13 @@ class ChatComposerClickTest {
                 .assertHeightIsAtLeast(48.dp)
                 .performClick()
         }
+        composeRule.onNodeWithTag("chat_attach_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("chat_gallery_button").assertDoesNotExist()
         composeRule.waitForIdle()
 
         assertEquals(1, plusClicks)
-        assertEquals(1, attachClicks)
-        assertEquals(1, galleryClicks)
+        assertEquals(0, attachClicks)
+        assertEquals(0, galleryClicks)
         assertEquals(1, micClicks)
         assertEquals(1, sendClicks)
     }
@@ -152,8 +152,6 @@ class ChatComposerClickTest {
 
         val composerTags = listOf(
             "chat_plus_button",
-            "chat_attach_button",
-            "chat_gallery_button",
             "chat_mic_dictate_button",
             "chat_stop_button",
             "dictation_open_app_settings",
@@ -166,11 +164,13 @@ class ChatComposerClickTest {
                 .assertHeightIsAtLeast(48.dp)
                 .performClick()
         }
+        composeRule.onNodeWithTag("chat_attach_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("chat_gallery_button").assertDoesNotExist()
         composeRule.waitForIdle()
 
         assertEquals(1, plusClicks)
-        assertEquals(1, attachClicks)
-        assertEquals(1, galleryClicks)
+        assertEquals(0, attachClicks)
+        assertEquals(0, galleryClicks)
         assertEquals(1, micClicks)
         assertEquals(1, stopClicks)
         assertEquals(1, settingsClicks)

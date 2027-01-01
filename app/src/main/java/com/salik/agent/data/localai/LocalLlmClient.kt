@@ -72,6 +72,37 @@ object ThinkTagParser {
         }
     }
 
+    /**
+     * Separates visible assistant answer from `<think>...</think>` reasoning blocks.
+     * Returns `Pair(visibleAnswer, reasoning)`.
+     * - If `<think>` is closed, `visibleAnswer` contains only text outside `<think>...</think>`.
+     * - If `<think>` opened but never closed, `visibleAnswer` contains only text before `<think>`
+     *   (empty if all tokens went into thinking), allowing callers to auto-retry cleanly.
+     */
+    fun splitThinkingAndAnswer(rawOutput: String): Pair<String, String> {
+        val cleaned = stripStopTokens(rawOutput).trim()
+        if (cleaned.isEmpty()) return "" to ""
+        var working = cleaned
+        val reasoningParts = mutableListOf<String>()
+        while (true) {
+            val openIdx = working.indexOf("<think>")
+            if (openIdx < 0) break
+            val closeIdx = working.indexOf("</think>", startIndex = openIdx + 7)
+            if (closeIdx < 0) {
+                val partial = working.substring(openIdx + 7).trim()
+                if (partial.isNotEmpty()) reasoningParts.add(partial)
+                working = working.substring(0, openIdx).trim()
+                break
+            }
+            val block = working.substring(openIdx + 7, closeIdx).trim()
+            if (block.isNotEmpty()) reasoningParts.add(block)
+            val before = working.substring(0, openIdx).trim()
+            val after = working.substring(closeIdx + 8).trim()
+            working = listOf(before, after).filter { it.isNotEmpty() }.joinToString("\n\n")
+        }
+        return working.trim() to reasoningParts.joinToString("\n\n").trim()
+    }
+
     fun buildChatMlPrompt(
         history: List<ChatTurn>,
         systemPrompt: String = DEFAULT_SYSTEM_PROMPT
@@ -86,6 +117,34 @@ object ThinkTagParser {
         }
         sb.append("<|im_start|>assistant\n")
         return sb.toString()
+    }
+
+    fun buildFriendlyFallback(lastUserText: String, modelLabel: String): String {
+        val isUrdu = lastUserText.any { it in '\u0600'..'\u06FF' }
+        val isHindi = lastUserText.any { it in '\u0900'..'\u097F' }
+        return when {
+            isUrdu -> "آف لائن ماڈل **$modelLabel** نے اس سوال پر مکمل جواب نہیں دیا۔ چھوٹا سوال دوبارہ پوچھیں، یا تیز اور قابلِ اعتماد آف لائن جوابات کے لیے **Qwen 2.5 0.5B Instruct** پر سوئچ کریں۔"
+            isHindi -> "ऑफ़लाइन मॉडल **$modelLabel** इस प्रश्न पर पूरा उत्तर नहीं दे पाया। कृपया छोटा प्रश्न दोबारा पूछें, या तेज़ और भरोसेमंद ऑफ़लाइन उत्तरों के लिए **Qwen 2.5 0.5B Instruct** चुनें।"
+            else -> "Offline model **$modelLabel** couldn't produce a final answer for this prompt. Try a shorter question, or switch to **Qwen 2.5 0.5B Instruct** for fast, reliable offline replies."
+        }
+    }
+
+    fun buildFriendlyEngineError(lastUserText: String, modelLabel: String, isOom: Boolean): String {
+        val isUrdu = lastUserText.any { it in '\u0600'..'\u06FF' }
+        val isHindi = lastUserText.any { it in '\u0900'..'\u097F' }
+        return if (isOom) {
+            when {
+                isUrdu -> "**$modelLabel** لوڈ کرنے کے لیے میموری کم ہے۔ دوسری ایپس بند کریں یا ہلکا **Qwen 2.5 0.5B Instruct** منتخب کریں۔"
+                isHindi -> "**$modelLabel** लोड करने के लिए मेमोरी कम है। अन्य ऐप बंद करें या हल्का **Qwen 2.5 0.5B Instruct** चुनें।"
+                else -> "Not enough free memory to run **$modelLabel**. Close background apps or switch to **Qwen 2.5 0.5B Instruct** for smooth offline replies."
+            }
+        } else {
+            when {
+                isUrdu -> "**$modelLabel** اس وقت جواب شروع نہیں کر سکا۔ دوبارہ کوشش کریں یا **Qwen 2.5 0.5B Instruct** پر سوئچ کریں۔"
+                isHindi -> "**$modelLabel** अभी उत्तर शुरू नहीं कर सका। कृपया दोबारा प्रयास करें या **Qwen 2.5 0.5B Instruct** चुनें।"
+                else -> "**$modelLabel** couldn't start an offline reply right now. Please try again or switch to **Qwen 2.5 0.5B Instruct**."
+            }
+        }
     }
 
     fun recommendedThreadCount(availableCores: Int = Runtime.getRuntime().availableProcessors()): Int =
@@ -104,8 +163,9 @@ object ThinkTagParser {
     }
 
     fun recommendedMaxNewTokens(availableRamMb: Long): Int = when {
-        availableRamMb >= 1_400L -> 512
-        else -> 384
+        availableRamMb >= 2_500L -> 2048
+        availableRamMb >= 1_400L -> 1536
+        else -> 1024
     }
 
     private val EKV_CACHE_REGEX = Regex("""ekv(\d+)""", RegexOption.IGNORE_CASE)
@@ -123,8 +183,15 @@ object ThinkTagParser {
         }
     }
 
+    const val DEFAULT_TOP_K = 40
+    const val DEFAULT_TEMPERATURE = 0.6f
+    const val RETRY_TEMPERATURE = 0.3f
+
     const val DEFAULT_SYSTEM_PROMPT =
         "You are Salik, a helpful concise AI assistant. Mirror the user's exact language and script (Urdu script, Roman Urdu, Hindi Devanagari, or English). Never use em dashes or divider lines."
+
+    const val DIRECT_NO_THINK_SYSTEM_PROMPT =
+        "You are Salik, a helpful concise AI assistant. Reply directly in the user's exact language and script (Urdu script, Roman Urdu, Hindi Devanagari, or English). Do NOT write <think> tags or step-by-step internal reasoning. Give only the clear final answer."
 }
 
 /**
@@ -134,7 +201,8 @@ object ThinkTagParser {
  */
 class LocalLlmClient(
     private val context: Context?,
-    private val modelDownloader: LocalModelDownloader? = null
+    private val modelDownloader: LocalModelDownloader? = null,
+    private val settingsSyncValidator: com.salik.agent.feature.settings.SettingsSyncValidator? = null
 ) {
     private val inferenceExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread({
@@ -180,8 +248,7 @@ class LocalLlmClient(
 
         // 2. Real MediaPipe GenAI native on-device inference on background executor
         if (context != null && modelFile != null && modelFile.exists() && isMediaPipeCompatible(modelFile)) {
-            val prompt = ThinkTagParser.buildChatMlPrompt(history)
-            return streamWithMediaPipe(context, modelFile, modelLabel, prompt)
+            return streamWithMediaPipe(context, modelFile, modelLabel, history, lastUserText)
         }
 
         // 3. Honest, actionable guidance when no runnable model file is downloaded yet
@@ -196,7 +263,8 @@ class LocalLlmClient(
         appContext: Context,
         modelFile: File,
         modelLabel: String,
-        prompt: String
+        history: List<ChatTurn>,
+        lastUserText: String
     ): Flow<LlmStreamEvent> = callbackFlow {
         System.gc()
         val availRamMb = LocalModelCatalog.availableRamMb(appContext)
@@ -205,25 +273,31 @@ class LocalLlmClient(
         if (isLowRamWarning) {
             trySend(
                 LlmStreamEvent.Delta(
-                    text = "Running in low-RAM mode (${availRamMb} MB free, context clamped to 1024). Tip: switch to Qwen 2.5 0.5B (Fast) if slow.\n\n",
+                    text = "Running in low-RAM mode (${availRamMb} MB free, context clamped to 1024). Tip: switch to Qwen 2.5 0.5B Instruct if slow.\n\n",
                     model = modelLabel,
                     providerLabel = PROVIDER_LABEL
                 )
             )
         }
 
+        val syncState = runCatching { settingsSyncValidator?.currentState() }.getOrNull()
+            ?: com.salik.agent.feature.settings.SettingsSyncState()
+        val requestedMax = minOf(
+            ThinkTagParser.recommendedMaxTokens(availRamMb),
+            syncState.localMaxTokens.coerceAtLeast(256)
+        )
         val maxTokens = ThinkTagParser.clampToModelCache(
-            requested = ThinkTagParser.recommendedMaxTokens(availRamMb),
+            requested = maxOf(requestedMax, syncState.localContextSize.coerceAtMost(2048)),
             fileName = modelFile.name
         )
         val engine = try {
             withContext(inferenceDispatcher) {
                 ensureEngineLoaded(appContext, modelFile.absolutePath, maxTokens)
             }
-        } catch (err: OutOfMemoryError) {
+        } catch (_: OutOfMemoryError) {
             trySend(
                 LlmStreamEvent.Delta(
-                    text = "Out of memory while loading ${modelFile.name}. Tap 'Switch to Qwen 0.5B (Fast)' in Chat or Settings → AI Models & API Keys.",
+                    text = ThinkTagParser.buildFriendlyEngineError(lastUserText, modelLabel, isOom = true),
                     model = modelLabel,
                     providerLabel = PROVIDER_LABEL
                 )
@@ -234,29 +308,9 @@ class LocalLlmClient(
         } catch (err: Throwable) {
             val isOomMsg = err.message?.contains("memory", ignoreCase = true) == true ||
                 err.message?.contains("oom", ignoreCase = true) == true
-            val msg = if (isOomMsg) {
-                "Out of memory loading ${modelFile.name}. Switch to Qwen 2.5 0.5B (Fast) for smooth offline replies."
-            } else {
-                "Local engine failed to load ${modelFile.name}: ${err.message ?: "incompatible file or low memory"}. Try Qwen 2.5 0.5B / Gemma 3 1B IT (.task)."
-            }
-            trySend(LlmStreamEvent.Delta(text = msg, model = modelLabel, providerLabel = PROVIDER_LABEL))
-            trySend(LlmStreamEvent.Completed(modelLabel, PROVIDER_LABEL))
-            close()
-            return@callbackFlow
-        }
-
-        val session = try {
-            withContext(inferenceDispatcher) {
-                val opts = LlmInferenceSession.LlmInferenceSessionOptions.builder()
-                    .setTopK(40)
-                    .setTemperature(0.7f)
-                    .build()
-                LlmInferenceSession.createFromOptions(engine, opts)
-            }
-        } catch (err: Throwable) {
             trySend(
                 LlmStreamEvent.Delta(
-                    text = "Unable to start offline session (${err.message}). Close other apps or pick Qwen 2.5 0.5B (Fast).",
+                    text = ThinkTagParser.buildFriendlyEngineError(lastUserText, modelLabel, isOom = isOomMsg),
                     model = modelLabel,
                     providerLabel = PROVIDER_LABEL
                 )
@@ -266,13 +320,40 @@ class LocalLlmClient(
             return@callbackFlow
         }
 
-        activeSessionRef.set(session)
         val threadCap = ThinkTagParser.recommendedThreadCount()
         val providerTag = "Offline · On-Device ($activeBackendLabel · ${threadCap}T)"
-        val rawBuffer = StringBuilder()
-        var lastEmitted = ""
-        try {
-            withContext(inferenceDispatcher) {
+        val primaryPrompt = ThinkTagParser.buildChatMlPrompt(history, ThinkTagParser.DEFAULT_SYSTEM_PROMPT)
+        val retryPrompt = ThinkTagParser.buildChatMlPrompt(history, ThinkTagParser.DIRECT_NO_THINK_SYSTEM_PROMPT)
+
+        fun createFreshSession(temperature: Float): LlmInferenceSession {
+            val opts = LlmInferenceSession.LlmInferenceSessionOptions.builder()
+                .setTopK(ThinkTagParser.DEFAULT_TOP_K)
+                .setTemperature(temperature)
+                .build()
+            return LlmInferenceSession.createFromOptions(engine, opts)
+        }
+
+        fun runPass(prompt: String, temperature: Float, isRetry: Boolean) {
+            val session = try {
+                createFreshSession(temperature)
+            } catch (err: Throwable) {
+                val isOom = err.message?.contains("memory", ignoreCase = true) == true
+                trySend(
+                    LlmStreamEvent.Delta(
+                        text = ThinkTagParser.buildFriendlyEngineError(lastUserText, modelLabel, isOom = isOom),
+                        model = modelLabel,
+                        providerLabel = providerTag
+                    )
+                )
+                trySend(LlmStreamEvent.Completed(modelLabel, providerTag))
+                close()
+                return
+            }
+
+            activeSessionRef.set(session)
+            val rawBuffer = StringBuilder()
+            var lastEmitted = ""
+            try {
                 session.addQueryChunk(prompt)
                 session.generateResponseAsync { partialResult, done ->
                     if (!partialResult.isNullOrEmpty()) {
@@ -280,16 +361,21 @@ class LocalLlmClient(
                         val currentRaw = rawBuffer.toString()
                         val openIdx = currentRaw.indexOf("<think>")
                         val closeIdx = if (openIdx >= 0) currentRaw.indexOf("</think>", openIdx + 7) else -1
-                        val canStream = openIdx < 0 || closeIdx >= 0
+                        val filterThinking = syncState.localReasoningFilterEnabled && !syncState.localShowReasoning
+                        val canStream = !filterThinking || openIdx < 0 || closeIdx >= 0
                         if (canStream) {
-                            val extractedSoFar = ThinkTagParser.extractReply(currentRaw)
-                            if (extractedSoFar.length > lastEmitted.length && extractedSoFar.startsWith(lastEmitted)) {
-                                val delta = extractedSoFar.substring(lastEmitted.length)
+                            val visibleSoFar = if (filterThinking) {
+                                ThinkTagParser.splitThinkingAndAnswer(currentRaw).first
+                            } else {
+                                ThinkTagParser.stripStopTokens(currentRaw)
+                            }
+                            if (visibleSoFar.length > lastEmitted.length && visibleSoFar.startsWith(lastEmitted)) {
+                                val delta = visibleSoFar.substring(lastEmitted.length)
                                 if (delta.isNotEmpty()) {
-                                    lastEmitted = extractedSoFar
+                                    lastEmitted = visibleSoFar
                                     trySend(LlmStreamEvent.Delta(delta, modelLabel, providerTag))
                                 }
-                            } else if (openIdx < 0) {
+                            } else if (!filterThinking || openIdx < 0) {
                                 val cleaned = ThinkTagParser.stripStopTokens(partialResult)
                                 if (cleaned.isNotEmpty()) {
                                     lastEmitted += cleaned
@@ -299,14 +385,32 @@ class LocalLlmClient(
                         }
                     }
                     if (done) {
-                        val finalExtracted = ThinkTagParser.extractReply(rawBuffer.toString())
+                        val filterThinking = syncState.localReasoningFilterEnabled && !syncState.localShowReasoning
+                        val finalVisible = if (filterThinking) {
+                            ThinkTagParser.splitThinkingAndAnswer(rawBuffer.toString()).first
+                        } else {
+                            ThinkTagParser.stripStopTokens(rawBuffer.toString()).trim()
+                        }
+                        if (lastEmitted.isBlank() && finalVisible.isBlank() && !isRetry) {
+                            // Auto-retry once with a fresh session (reset KV cache) and direct no-think prompt
+                            inferenceExecutor.execute {
+                                activeSessionRef.compareAndSet(session, null)
+                                runCatching { session.close() }
+                                runPass(
+                                    prompt = retryPrompt,
+                                    temperature = ThinkTagParser.RETRY_TEMPERATURE,
+                                    isRetry = true
+                                )
+                            }
+                            return@generateResponseAsync
+                        }
                         if (lastEmitted.isBlank()) {
-                            val output = finalExtracted.ifBlank {
-                                "Model completed without visible text (raw tokens exhausted). Try a shorter question or switch to Qwen 2.5 0.5B Instruct."
+                            val output = finalVisible.ifBlank {
+                                ThinkTagParser.buildFriendlyFallback(lastUserText, modelLabel)
                             }
                             trySend(LlmStreamEvent.Delta(output, modelLabel, providerTag))
-                        } else if (finalExtracted.length > lastEmitted.length && finalExtracted.startsWith(lastEmitted)) {
-                            val suffix = finalExtracted.removePrefix(lastEmitted)
+                        } else if (finalVisible.length > lastEmitted.length && finalVisible.startsWith(lastEmitted)) {
+                            val suffix = finalVisible.removePrefix(lastEmitted)
                             if (suffix.isNotEmpty()) {
                                 trySend(LlmStreamEvent.Delta(suffix, modelLabel, providerTag))
                             }
@@ -315,24 +419,44 @@ class LocalLlmClient(
                         close()
                     }
                 }
+            } catch (_: Throwable) {
+                if (!isRetry) {
+                    activeSessionRef.compareAndSet(session, null)
+                    runCatching { session.close() }
+                    runPass(
+                        prompt = retryPrompt,
+                        temperature = ThinkTagParser.RETRY_TEMPERATURE,
+                        isRetry = true
+                    )
+                } else {
+                    trySend(
+                        LlmStreamEvent.Delta(
+                            ThinkTagParser.buildFriendlyFallback(lastUserText, modelLabel),
+                            modelLabel,
+                            providerTag
+                        )
+                    )
+                    trySend(LlmStreamEvent.Completed(modelLabel, providerTag))
+                    close()
+                }
             }
-        } catch (err: Throwable) {
-            trySend(
-                LlmStreamEvent.Delta(
-                    "Local inference error: ${err.message ?: "unknown error"}.",
-                    modelLabel,
-                    providerTag
-                )
+        }
+
+        withContext(inferenceDispatcher) {
+            runPass(
+                prompt = primaryPrompt,
+                temperature = syncState.localTemperature,
+                isRetry = false
             )
-            trySend(LlmStreamEvent.Completed(modelLabel, providerTag))
-            close()
         }
 
         awaitClose {
-            activeSessionRef.compareAndSet(session, null)
-            inferenceExecutor.execute {
-                runCatching { session.cancelGenerateResponseAsync() }
-                runCatching { session.close() }
+            val currentSession = activeSessionRef.getAndSet(null)
+            if (currentSession != null) {
+                inferenceExecutor.execute {
+                    runCatching { currentSession.cancelGenerateResponseAsync() }
+                    runCatching { currentSession.close() }
+                }
             }
         }
     }.flowOn(inferenceDispatcher)

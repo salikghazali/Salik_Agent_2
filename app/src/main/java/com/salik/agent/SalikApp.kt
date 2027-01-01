@@ -103,8 +103,12 @@ class AppGraph(val app: Application) {
     val localModelDownloader: com.salik.agent.data.localai.LocalModelDownloader =
         com.salik.agent.data.localai.LocalModelDownloader(app)
 
+    val settingsSyncValidator: com.salik.agent.feature.settings.SettingsSyncValidator by lazy {
+        com.salik.agent.feature.settings.SettingsSyncValidator(app)
+    }
+
     val localLlmClient: com.salik.agent.data.localai.LocalLlmClient =
-        com.salik.agent.data.localai.LocalLlmClient(app, localModelDownloader)
+        com.salik.agent.data.localai.LocalLlmClient(app, localModelDownloader, settingsSyncValidator)
 
     val failoverRouter: LlmFailoverRouter = LlmFailoverRouter(
         keyVaultRepository = keyVaultRepository,
@@ -258,7 +262,8 @@ class AppGraph(val app: Application) {
             settingsRepository = settingsRepository,
             liveSessionStore = liveSessionStore,
             toolRegistry = toolRegistry,
-            agentRuntime = agentRuntime
+            agentRuntime = agentRuntime,
+            settingsSyncValidator = settingsSyncValidator
         )
     }
 
@@ -301,6 +306,9 @@ class SalikApp : Application() {
         com.salik.agent.core.logging.EncryptedLogExporter.record("App", "Salik Agent initialized")
         appGraph = AppGraph(this)
         appGraph.agentRuntime.reconcileInterruptedTasksOnStartup()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { appGraph.settingsSyncValidator.migrateDeprecatedKeys() }
+        }
         runCatching { com.salik.agent.background.TaskRecoveryWorker.enqueueOneTime(this) }
     }
 }

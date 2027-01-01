@@ -50,12 +50,14 @@ import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AddComment
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
@@ -505,13 +507,32 @@ fun ChatScreen(
                     "application/pdf",
                     "text/*",
                     "application/msword",
-                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    "audio/*"
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                 )
             )
         }.onFailure {
             runCatching { docPickerLauncher.launch(arrayOf("*/*")) }
                 .onFailure { showError("No file picker app available on this device.") }
+        }
+    }
+
+    val launchZipPicker: () -> Unit = {
+        runCatching {
+            docPickerLauncher.launch(
+                arrayOf("application/zip", "application/x-zip-compressed", "application/x-tar", "application/gzip")
+            )
+        }.onFailure {
+            runCatching { docPickerLauncher.launch(arrayOf("*/*")) }
+                .onFailure { showError("No file picker app available on this device.") }
+        }
+    }
+
+    val launchAudioPicker: () -> Unit = {
+        runCatching {
+            docPickerLauncher.launch(arrayOf("audio/*"))
+        }.onFailure {
+            runCatching { docPickerLauncher.launch(arrayOf("*/*")) }
+                .onFailure { showError("No audio picker app available on this device.") }
         }
     }
 
@@ -1018,18 +1039,26 @@ fun ChatScreen(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(bottom = 4.dp)
                 )
-                PlusSheetRow(Icons.Outlined.CameraAlt, "Take Photo", "Capture with camera", "plus_camera") {
+                PlusSheetRow(Icons.Outlined.AttachFile, "File / Document", "PDF, DOCX, TXT, CSV", "plus_file") {
+                    showPlusSheet = false
+                    launchFilePicker()
+                }
+                PlusSheetRow(Icons.Outlined.Image, "Photo / Gallery", "Zero-permission Photo Picker", "plus_gallery") {
+                    showPlusSheet = false
+                    launchGallery()
+                }
+                PlusSheetRow(Icons.Outlined.CameraAlt, "Camera", "Capture with camera", "plus_camera") {
                     showPlusSheet = false
                     runCatching { cameraPreviewLauncher.launch(null) }
                         .onFailure { showError("Camera is unavailable on this device.") }
                 }
-                PlusSheetRow(Icons.Outlined.Image, "Pick Image (Gallery)", "Zero-permission Photo Picker", "plus_gallery") {
+                PlusSheetRow(Icons.Outlined.FolderZip, "ZIP / Archive", "Inspect compressed archives", "plus_zip") {
                     showPlusSheet = false
-                    launchGallery()
+                    launchZipPicker()
                 }
-                PlusSheetRow(Icons.Outlined.AttachFile, "Attach File", "PDF, TXT, DOC, CSV or audio", "plus_file") {
+                PlusSheetRow(Icons.Outlined.AudioFile, "Audio", "Pick voice or audio clip", "plus_audio") {
                     showPlusSheet = false
-                    launchFilePicker()
+                    launchAudioPicker()
                 }
                 PlusSheetRow(Icons.Outlined.GraphicEq, "Start Live Voice Session", "Hands-free Gemini Live audio", "plus_live") {
                     showPlusSheet = false
@@ -1787,19 +1816,17 @@ internal fun AuroraComposerBar(
                     }
                 }
 
-                // Separate distinct actions: + (BottomSheet), Attach (OpenDocument), Image (PhotoPicker), Mic (Inline Dictation ONLY!)
+                // Clean composer actions: ONLY [+] (opens ModalBottomSheet), [Mic], and [Send/Stop]
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(0.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        ComposerCircleIcon(Icons.Outlined.Add, "More actions", "chat_plus_button", false, onOpenPlusSheet)
-                        ComposerCircleIcon(Icons.Outlined.AttachFile, "Attach file", "chat_attach_button", false, onAttachFile)
-                        ComposerCircleIcon(Icons.Outlined.Image, "Pick image", "chat_gallery_button", false, onAttachImage)
+                        ComposerCircleIcon(Icons.Outlined.Add, "Attach", "chat_plus_button", false, onOpenPlusSheet)
                         ComposerCircleIcon(
                             icon = if (isDictating) Icons.Outlined.Stop else Icons.Outlined.Mic,
                             description = if (isDictating) "Stop dictation" else "Dictate message",
