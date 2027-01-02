@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -51,15 +50,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.salik.agent.core.i18n.SmsAppStrings
+import com.salik.agent.core.i18n.SmsStrKey
+import com.salik.agent.core.region.AppRegionIndia
 import com.salik.agent.data.local.entity.SmsMessageEntity
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.salik.agent.data.model.AppLanguage
 
+// >>>>>>>>>> CHANGE_START: SuperSmsCard strict UR/HI/EN + INR/IST formatting >>>>>>>>>>
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SuperSmsCard(
     sms: SmsMessageEntity,
+    language: AppLanguage,
     summaryLanguage: String,
     onCopyOtp: (String) -> Unit,
     onMarkPaid: () -> Unit,
@@ -85,11 +87,15 @@ fun SuperSmsCard(
     }
 
     val summaryText = when (summaryLanguage) {
-        "English" -> sms.summaryEn ?: sms.summaryUr ?: sms.body
-        "Urdu", "Roman" -> sms.summaryUr ?: sms.summaryEn ?: sms.body
-        else -> sms.summaryUr ?: sms.summaryEn ?: sms.body
+        "English" -> sms.summaryEn ?: sms.body
+        "Urdu", "Roman" -> sms.summaryUr ?: sms.body
+        else -> when (language) {
+            AppLanguage.URDU -> sms.summaryUr ?: sms.body
+            AppLanguage.HINDI -> sms.summaryEn ?: sms.summaryUr ?: sms.body
+            AppLanguage.ENGLISH -> sms.summaryEn ?: sms.body
+        }
     }
-    val isRtl = summaryText.any { it in '\u0600'..'\u06FF' }
+    val summaryRtl = summaryText.any { it in '\u0600'..'\u06FF' }
     val links = remember(sms.linksCsv) {
         sms.linksCsv.split('\n').map { it.trim() }.filter { it.isNotEmpty() }
     }
@@ -112,7 +118,7 @@ fun SuperSmsCard(
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
-                        text = category.labelUr,
+                        text = SmsAppStrings.get(category.strKey(), language),
                         color = badgeColor,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -128,7 +134,7 @@ fun SuperSmsCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = formatSmsTime(sms.timestamp),
+                    text = AppRegionIndia.formatDateIst(sms.timestamp, "hh:mm a"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -136,7 +142,7 @@ fun SuperSmsCard(
                     IconButton(onClick = { menuExpanded = true }) {
                         Icon(
                             imageVector = Icons.Outlined.MoreVert,
-                            contentDescription = "SMS actions"
+                            contentDescription = SmsAppStrings.get(SmsStrKey.SETTINGS, language)
                         )
                     }
                     DropdownMenu(
@@ -145,7 +151,7 @@ fun SuperSmsCard(
                     ) {
                         if (!sms.otpCode.isNullOrBlank()) {
                             DropdownMenuItem(
-                                text = { Text("Copy OTP") },
+                                text = { Text(SmsAppStrings.get(SmsStrKey.COPY_OTP, language)) },
                                 leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) },
                                 onClick = {
                                     menuExpanded = false
@@ -155,7 +161,7 @@ fun SuperSmsCard(
                         }
                         if (category == SmsCategory.BILL_REMINDER && !sms.isPaid) {
                             DropdownMenuItem(
-                                text = { Text("Mark as Paid") },
+                                text = { Text(SmsAppStrings.get(SmsStrKey.MARK_PAID, language)) },
                                 leadingIcon = { Icon(Icons.Outlined.CheckCircle, null) },
                                 onClick = {
                                     menuExpanded = false
@@ -165,7 +171,7 @@ fun SuperSmsCard(
                         }
                         if (category != SmsCategory.OTP && category != SmsCategory.SPAM) {
                             DropdownMenuItem(
-                                text = { Text("Create Reminder") },
+                                text = { Text(SmsAppStrings.get(SmsStrKey.REMIND, language)) },
                                 leadingIcon = { Icon(Icons.Outlined.NotificationsActive, null) },
                                 onClick = {
                                     menuExpanded = false
@@ -175,7 +181,7 @@ fun SuperSmsCard(
                         }
                         if (category == SmsCategory.TRAVEL) {
                             DropdownMenuItem(
-                                text = { Text("Add to Calendar") },
+                                text = { Text(SmsAppStrings.get(SmsStrKey.ADD_CALENDAR, language)) },
                                 leadingIcon = { Icon(Icons.Outlined.CalendarMonth, null) },
                                 onClick = {
                                     menuExpanded = false
@@ -185,7 +191,7 @@ fun SuperSmsCard(
                         }
                         if (category == SmsCategory.BILL_REMINDER) {
                             DropdownMenuItem(
-                                text = { Text("Call Biller (approval)") },
+                                text = { Text(SmsAppStrings.get(SmsStrKey.CALL_BILLER, language)) },
                                 leadingIcon = { Icon(Icons.Outlined.Phone, null) },
                                 onClick = {
                                     menuExpanded = false
@@ -194,7 +200,7 @@ fun SuperSmsCard(
                             )
                         }
                         DropdownMenuItem(
-                            text = { Text("Block / Report Spam") },
+                            text = { Text(SmsAppStrings.get(SmsStrKey.MARK_SPAM, language)) },
                             leadingIcon = { Icon(Icons.Outlined.Report, null) },
                             onClick = {
                                 menuExpanded = false
@@ -202,7 +208,7 @@ fun SuperSmsCard(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Ask Salik about this SMS") },
+                            text = { Text(SmsAppStrings.get(SmsStrKey.ASK_SALIK, language)) },
                             leadingIcon = { Icon(Icons.Outlined.AutoAwesome, null) },
                             onClick = {
                                 menuExpanded = false
@@ -214,7 +220,7 @@ fun SuperSmsCard(
             }
 
             CompositionLocalProvider(
-                LocalLayoutDirection provides if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+                LocalLayoutDirection provides if (summaryRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
             ) {
                 Text(
                     text = summaryText,
@@ -225,7 +231,7 @@ fun SuperSmsCard(
                 )
             }
 
-            // Amount + Due / Travel Pills
+            // Amount (INR ₹ default) + Due / Travel Pills
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -237,7 +243,7 @@ fun SuperSmsCard(
                         shape = RoundedCornerShape(999.dp)
                     ) {
                         Text(
-                            text = "${sms.currency ?: "PKR"} ${sms.amount.toLong()}",
+                            text = AppRegionIndia.formatAmount(sms.amount, sms.currency),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -245,6 +251,11 @@ fun SuperSmsCard(
                     }
                 }
                 if (!sms.billDueDate.isNullOrBlank()) {
+                    val dueLabel = if (sms.isPaid) {
+                        "${SmsAppStrings.get(SmsStrKey.PAID, language)} · ${sms.billDueDate.take(10)}"
+                    } else {
+                        "${SmsAppStrings.get(SmsStrKey.DUE, language)}: ${sms.billDueDate.take(10)}"
+                    }
                     Surface(
                         color = if (sms.isPaid) {
                             MaterialTheme.colorScheme.surfaceVariant
@@ -254,7 +265,7 @@ fun SuperSmsCard(
                         shape = RoundedCornerShape(999.dp)
                     ) {
                         Text(
-                            text = if (sms.isPaid) "Paid · ${sms.billDueDate.take(10)}" else "Due: ${sms.billDueDate.take(10)}",
+                            text = dueLabel,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -272,7 +283,7 @@ fun SuperSmsCard(
                             shape = RoundedCornerShape(999.dp)
                         ) {
                             Text(
-                                text = route,
+                                text = "${SmsAppStrings.get(SmsStrKey.TRIP, language)}: $route",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -288,7 +299,7 @@ fun SuperSmsCard(
                     }
                     if (!sms.pnrOrTicket.isNullOrBlank()) {
                         Text(
-                            text = "PNR: ${sms.pnrOrTicket}",
+                            text = "${SmsAppStrings.get(SmsStrKey.PNR, language)}: ${sms.pnrOrTicket}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -308,19 +319,19 @@ fun SuperSmsCard(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.WarningAmber,
-                        contentDescription = "Spam warning",
+                        contentDescription = SmsAppStrings.get(SmsStrKey.SPAM_WARNING, language),
                         tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Spam Shield: Links blocked for safety. Verify sender before acting.",
+                        text = SmsAppStrings.get(SmsStrKey.SPAM_WARNING, language),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onErrorContainer
                     )
                 }
             } else if (links.isNotEmpty()) {
                 Text(
-                    text = "Contains ${links.size} link(s) — auto-open disabled for safety",
+                    text = SmsAppStrings.get(SmsStrKey.SAFE_LINK_NOTICE, language),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -334,7 +345,7 @@ fun SuperSmsCard(
                 if (!sms.otpCode.isNullOrBlank()) {
                     AssistChip(
                         onClick = { onCopyOtp(sms.otpCode) },
-                        label = { Text("OTP کاپی کریں", maxLines = 1) },
+                        label = { Text(SmsAppStrings.get(SmsStrKey.COPY_OTP, language), maxLines = 1) },
                         leadingIcon = { Icon(Icons.Outlined.ContentCopy, null, modifier = Modifier.size(16.dp)) },
                         modifier = Modifier
                             .heightIn(min = 48.dp)
@@ -344,12 +355,12 @@ fun SuperSmsCard(
                 if (category == SmsCategory.BILL_REMINDER && !sms.isPaid) {
                     AssistChip(
                         onClick = onMarkPaid,
-                        label = { Text("Mark Paid", maxLines = 1) },
+                        label = { Text(SmsAppStrings.get(SmsStrKey.MARK_PAID, language), maxLines = 1) },
                         modifier = Modifier.heightIn(min = 48.dp)
                     )
                     AssistChip(
                         onClick = onCreateReminder,
-                        label = { Text("Remind Me", maxLines = 1) },
+                        label = { Text(SmsAppStrings.get(SmsStrKey.REMIND, language), maxLines = 1) },
                         modifier = Modifier.heightIn(min = 48.dp)
                     )
                 }
@@ -358,7 +369,11 @@ fun SuperSmsCard(
                         onClick = onAddToCalendar,
                         label = {
                             Text(
-                                if (sms.calendarEventId != null) "Calendar ✓" else "Add to Calendar",
+                                if (sms.calendarEventId != null) {
+                                    SmsAppStrings.get(SmsStrKey.SAVED_CALENDAR, language)
+                                } else {
+                                    SmsAppStrings.get(SmsStrKey.ADD_CALENDAR, language)
+                                },
                                 maxLines = 1
                             )
                         },
@@ -370,5 +385,15 @@ fun SuperSmsCard(
     }
 }
 
-private fun formatSmsTime(ts: Long): String =
-    SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(ts))
+internal fun SmsCategory.strKey(): SmsStrKey = when (this) {
+    SmsCategory.ALL -> SmsStrKey.ALL
+    SmsCategory.PERSONAL -> SmsStrKey.PERSONAL
+    SmsCategory.TRANSACTION -> SmsStrKey.TRANSACTION
+    SmsCategory.PROMOTION -> SmsStrKey.PROMOTION
+    SmsCategory.OTP -> SmsStrKey.OTP
+    SmsCategory.TRAVEL -> SmsStrKey.TRAVEL
+    SmsCategory.BILL_REMINDER -> SmsStrKey.BILL_REMINDER
+    SmsCategory.SPAM -> SmsStrKey.SPAM
+    SmsCategory.OTHER -> SmsStrKey.OTHER
+}
+// <<<<<<<<<< CHANGE_END <<<<<<<<<<

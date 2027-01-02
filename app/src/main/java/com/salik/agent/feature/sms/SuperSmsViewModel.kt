@@ -22,7 +22,7 @@ data class SuperSmsUiState(
     val hideSpamFromMain: Boolean = true,
     val summaryLanguage: String = "Auto",
     val monthlySpend: Double = 0.0,
-    val monthlyCurrency: String = "PKR",
+    val monthlyCurrency: String = "INR",
     val upcomingBills: List<SmsMessageEntity> = emptyList(),
     val upcomingTravels: List<SmsMessageEntity> = emptyList(),
     val spamCount: Int = 0,
@@ -75,7 +75,7 @@ class SuperSmsViewModel(
                 it.txnType == "DEBIT" &&
                 it.timestamp >= monthStart
         }
-        val currency = monthTxns.firstOrNull()?.currency ?: "PKR"
+        val currency = monthTxns.firstOrNull()?.currency ?: "INR"
         SuperSmsUiState(
             selectedCategory = inputs.category,
             query = inputs.query,
@@ -157,7 +157,7 @@ class SuperSmsViewModel(
         val snap = uiState.value
         val trimmedQ = question.trim().ifEmpty { "Summarize my recent bills, travel, and spending." }
         val billsLine = snap.upcomingBills.take(5).joinToString("; ") {
-            "${it.billerName ?: it.sender} ${it.currency ?: "PKR"} ${it.amount?.toLong() ?: 0} due ${it.billDueDate ?: "soon"}"
+            "${it.billerName ?: it.sender} ${it.currency ?: "INR"} ${it.amount?.toLong() ?: 0} due ${it.billDueDate ?: "soon"}"
         }.ifEmpty { "None" }
         val travelLine = snap.upcomingTravels.take(5).joinToString("; ") {
             "${it.travelFrom.orEmpty()}→${it.travelTo.orEmpty()} (${it.pnrOrTicket ?: it.sender}) ${it.departureDatetime ?: it.checkinDatetime.orEmpty()}"
@@ -205,11 +205,11 @@ class SuperSmsViewModel(
             val lower = q.lowercase(Locale.ROOT)
             val nlCategory: SmsCategory? = when {
                 q.isEmpty() -> null
-                q.contains("بل") || lower.contains("bill") -> SmsCategory.BILL_REMINDER
-                q.contains("فلائٹ") || q.contains("سفر") || lower.contains("flight") || lower.contains("travel") -> SmsCategory.TRAVEL
-                q.contains("ٹرانزیکشن") || q.contains("خرچ") || lower.contains("transaction") || lower.contains("spend") -> SmsCategory.TRANSACTION
-                q.contains("او ٹی پی") || lower.contains("otp") -> SmsCategory.OTP
-                q.contains("سپیم") || lower.contains("spam") -> SmsCategory.SPAM
+                q.contains("بل") || q.contains("बिल") || lower.contains("bill") -> SmsCategory.BILL_REMINDER
+                q.contains("فلائٹ") || q.contains("سفر") || q.contains("यात्रा") || q.contains("ट्रेन") || lower.contains("flight") || lower.contains("travel") || lower.contains("train") -> SmsCategory.TRAVEL
+                q.contains("ٹرانزیکشن") || q.contains("خرچ") || q.contains("लेन-देन") || q.contains("खर्च") || lower.contains("transaction") || lower.contains("spend") || lower.contains("upi") -> SmsCategory.TRANSACTION
+                q.contains("او ٹی پی") || q.contains("ओटीपी") || lower.contains("otp") -> SmsCategory.OTP
+                q.contains("سپیم") || q.contains("स्पैम") || lower.contains("spam") -> SmsCategory.SPAM
                 else -> null
             }
             val effectiveCategory = when {
@@ -218,12 +218,14 @@ class SuperSmsViewModel(
                 else -> SmsCategory.ALL
             }
             val stopWords = setOf(
-                "bill", "bills", "flight", "flights", "travel", "transaction", "transactions",
+                "bill", "bills", "flight", "flights", "travel", "train", "transaction", "transactions",
                 "spend", "spending", "otp", "spam", "this", "month", "today", "tomorrow",
                 "ke", "ki", "ka", "ko", "se", "me", "mein", "my", "show", "all",
                 "اس", "مہینے", "مہینہ", "کے", "کی", "کا", "کو", "سے", "میں", "کل", "آج",
                 "پرسوں", "بل", "فلائٹ", "سفر", "ٹرانزیکشن", "خرچ", "او", "ٹی", "پی",
-                "سپیم", "میرا", "میرے", "میری", "مجھے", "دکھائیں", "دکھاؤ"
+                "سپیم", "میرا", "میرے", "میری", "مجھے", "دکھائیں", "دکھاؤ",
+                "इस", "माह", "महीने", "के", "की", "का", "को", "से", "में", "कल", "आज",
+                "परसों", "बिल", "यात्रा", "ट्रेन", "लेन-देन", "खर्च", "ओटीपी", "स्पैम", "दिखाएँ"
             )
             val brandTokens = lower
                 .split(Regex("\\s+"))

@@ -45,7 +45,7 @@ class SmsCalendarHelper(private val context: Context) {
             put(CalendarContract.Events.DESCRIPTION, description ?: "Salik Agent — Auto-saved from SMS")
             if (!location.isNullOrBlank()) put(CalendarContract.Events.EVENT_LOCATION, location)
             put(CalendarContract.Events.CALENDAR_ID, calendarId)
-            put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
+            put(CalendarContract.Events.EVENT_TIMEZONE, com.salik.agent.core.region.AppRegionIndia.TIMEZONE_ID)
         }
 
         val uri = runCatching {
@@ -91,7 +91,10 @@ class SmsCalendarHelper(private val context: Context) {
     }.getOrNull()
 
     companion object {
-        fun parseIsoToEpochMs(iso: String, zoneId: ZoneId = ZoneId.systemDefault()): Long? {
+        fun parseIsoToEpochMs(
+            iso: String,
+            zoneId: ZoneId = com.salik.agent.core.region.AppRegionIndia.istZoneId
+        ): Long? {
             val trimmed = iso.trim()
             if (trimmed.isEmpty()) return null
             runCatching { return OffsetDateTime.parse(trimmed).toInstant().toEpochMilli() }

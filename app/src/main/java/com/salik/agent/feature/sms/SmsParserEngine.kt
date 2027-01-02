@@ -16,7 +16,7 @@ import java.util.Locale
 class SmsParserEngine(
     private val aiParser: suspend (sender: String, body: String, timestamp: Long) -> String? = { _, _, _ -> null },
     private val clockNowMs: () -> Long = { System.currentTimeMillis() },
-    private val zoneId: ZoneId = ZoneId.systemDefault()
+    private val zoneId: ZoneId = com.salik.agent.core.region.AppRegionIndia.istZoneId
 ) {
     suspend fun parse(raw: RawSms): ParsedSms {
         val aiJson = runCatching { aiParser(raw.sender, raw.body, raw.timestamp) }.getOrNull()
@@ -116,7 +116,7 @@ class SmsParserEngine(
         // 1. OTP (never schedule reminder or calendar)
         val otpMatch = OTP_REGEX.find(body)
         if (otpMatch != null || lower.contains("otp") || lower.contains("verification code") ||
-            lower.contains("one-time password") || body.contains("او ٹی پی")
+            lower.contains("one-time password") || body.contains("او ٹی پی") || body.contains("ओटीपी")
         ) {
             val expiryMatch = EXPIRY_REGEX.find(body)
             val expirySeconds = expiryMatch?.let { m ->
@@ -143,18 +143,18 @@ class SmsParserEngine(
         }
 
         // 2. Spam / Phishing signals checked before promo/bill
-        val phishingSignals = listOf(
-            "lottery", "you won", "claim prize", "fake", "kyc expired", "account blocked",
-            "account suspended", "urgent kyc", "free loan", "click immediately", "انعام جیتا",
-            "لاٹری", "اکاؤنٹ بلاک"
+        // >>>>>>>>>> CHANGE_START: India Scam Keywords (Aadhaar/PAN/TRAI/CBI/Digital Arrest) >>>>>>>>>>
+        val phishingSignals = com.salik.agent.core.region.AppRegionIndia.indianScamKeywords + listOf(
+            "fake", "kyc expired", "account blocked", "account suspended", "urgent kyc", "click immediately"
         )
         val suspiciousShortUrl = links.any { url ->
             val u = url.lowercase(Locale.ROOT)
             u.contains("bit.ly") || u.contains("tinyurl") || u.contains(".xyz") || u.contains(".top")
         }
         if (phishingSignals.any { lower.contains(it) || body.contains(it) } ||
-            (suspiciousShortUrl && (lower.contains("win") || lower.contains("urgent") || lower.contains("verify")))
+            (suspiciousShortUrl && (lower.contains("win") || lower.contains("urgent") || lower.contains("verify") || lower.contains("kyc")))
         ) {
+        // <<<<<<<<<< CHANGE_END <<<<<<<<<<
             return ParsedSms(
                 smsId = raw.smsId,
                 sender = raw.sender,
@@ -179,9 +179,9 @@ class SmsParserEngine(
 
         // 3. Bill Reminder
         val billWords = listOf(
-            "bill", "due", "pay before", "electricity", "iesco", "lesco", "k-electric", "kelectric",
-            "sngpl", "ssgc", "gas bill", "internet", "ptcl", "nayatel", "emi", "credit card",
-            "school fee", "premium", "rent", "بل", "واجب الادا", "آخری تاریخ"
+            "bill", "due", "pay before", "electricity", "bescom", "tata power", "adani", "bses",
+            "gas bill", "indane", "hp gas", "broadband", "jiofiber", "airtel", "internet", "emi",
+            "credit card", "school fee", "premium", "rent", "بل", "واجب الادا", "آخری تاریخ", "बिल", "देय"
         )
         if (billWords.any { lower.contains(it) || body.contains(it) } && (dueIso != null || amount != null)) {
             val dueDateOnly = dueIso?.take(10)
@@ -223,9 +223,9 @@ class SmsParserEngine(
 
         // 4. Travel
         val travelWords = listOf(
-            "flight", "ticket", "pnr", "train", "bus", "daewoo", "faisal movers", "hotel",
-            "check-in", "checkin", "boarding", "departure", "pia", "airblue", "serene", "emirates",
-            "ٹکٹ", "سفر", "فلائٹ", "ٹرین", "ہوٹل"
+            "flight", "ticket", "pnr", "train", "bus", "hotel", "check-in", "checkin", "boarding",
+            "departure", "irctc", "indigo", "air india", "vistara", "spicejet", "akasa", "makemytrip",
+            "goibibo", "redbus", "oyo", "uber", "ola", "ٹکٹ", "سفر", "فلائٹ", "ٹرین", "ہوٹل", "टिकट", "यात्रा"
         )
         if (travelWords.any { lower.contains(it) || body.contains(it) }) {
             val pnr = PNR_REGEX.find(body)?.groupValues?.getOrNull(1)
@@ -233,10 +233,12 @@ class SmsParserEngine(
             val from = route?.groupValues?.getOrNull(1)?.trim()
             val to = route?.groupValues?.getOrNull(2)?.trim()
             val travelType = when {
-                lower.contains("flight") || lower.contains("pia") || lower.contains("boarding") || body.contains("فلائٹ") -> "FLIGHT"
-                lower.contains("train") || body.contains("ٹرین") -> "TRAIN"
-                lower.contains("bus") || lower.contains("daewoo") -> "BUS"
-                lower.contains("hotel") || lower.contains("check-in") || body.contains("ہوٹل") -> "HOTEL"
+                lower.contains("flight") || lower.contains("indigo") || lower.contains("air india") ||
+                    lower.contains("vistara") || lower.contains("spicejet") || lower.contains("akasa") ||
+                    lower.contains("boarding") || body.contains("فلائٹ") -> "FLIGHT"
+                lower.contains("train") || lower.contains("irctc") || body.contains("ٹرین") -> "TRAIN"
+                lower.contains("bus") || lower.contains("redbus") -> "BUS"
+                lower.contains("hotel") || lower.contains("oyo") || lower.contains("check-in") || body.contains("ہوٹل") -> "HOTEL"
                 else -> "OTHER"
             }
             val titleUr = buildString {
@@ -280,7 +282,9 @@ class SmsParserEngine(
         // 5. Transaction
         val txnWords = listOf(
             "debited", "credited", "spent", "received", "upi", "transfer", "balance", "txn",
-            "payment", "easypaisa", "jazzcash", "sadapay", "nayapay", "atm", "ڈیبٹ", "کریڈٹ", "رقم"
+            "payment", "paytm", "phonepe", "gpay", "google pay", "bhim", "amazon pay", "cred",
+            "mobikwik", "hdfc", "icici", "sbi", "axis", "kotak", "pnb", "idfc", "atm",
+            "ڈیبٹ", "کریڈٹ", "رقم", "भुगतान", "खाता"
         )
         if (txnWords.any { lower.contains(it) || body.contains(it) } && amount != null) {
             val isRefund = lower.contains("refund")
@@ -362,10 +366,10 @@ class SmsParserEngine(
     private fun extractDateIso(body: String): String? {
         val today = Instant.ofEpochMilli(clockNowMs()).atZone(zoneId).toLocalDate()
         val lower = body.lowercase(Locale.ROOT)
-        if (body.contains("پرسوں") || lower.contains("day after tomorrow")) {
+        if (body.contains("پرسوں") || body.contains("परसों") || lower.contains("day after tomorrow")) {
             return today.plusDays(2).atTime(9, 0).format(ISO_LOCAL)
         }
-        if (body.contains("کل") || lower.contains("tomorrow")) {
+        if (body.contains("کل") || body.contains("कल") || lower.contains("tomorrow")) {
             return today.plusDays(1).atTime(9, 0).format(ISO_LOCAL)
         }
 
@@ -398,17 +402,20 @@ class SmsParserEngine(
         return null
     }
 
+    // >>>>>>>>>> CHANGE_START: India default currency (INR) >>>>>>>>>>
     private fun detectCurrency(sender: String, body: String): String {
         val combined = "$sender $body".uppercase(Locale.ROOT)
         return when {
-            combined.contains("INR") || combined.contains("₹") || combined.contains("UPI") ||
-                combined.contains("HDFC") || combined.contains("ICICI") || combined.contains("SBI") -> "INR"
             combined.contains("USD") || combined.contains("$") -> "USD"
-            combined.contains("PKR") || combined.contains("HBL") || combined.contains("MEEZAN") ||
-                combined.contains("UBL") || combined.contains("EASYPAISA") || combined.contains("JAZZCASH") -> "PKR"
-            else -> "PKR"
+            combined.contains("INR") || combined.contains("₹") || combined.contains("UPI") ||
+                combined.contains("HDFC") || combined.contains("ICICI") || combined.contains("SBI") ||
+                combined.contains("AXIS") || combined.contains("KOTAK") || combined.contains("PNB") ||
+                combined.contains("IDFC") || combined.contains("PAYTM") || combined.contains("PHONEPE") ||
+                combined.contains("GPAY") || combined.contains("BHIM") || combined.contains("CRED") -> "INR"
+            else -> com.salik.agent.core.region.AppRegionIndia.DEFAULT_CURRENCY
         }
     }
+    // <<<<<<<<<< CHANGE_END <<<<<<<<<<
 
     private fun extractLinks(body: String): List<String> =
         URL_REGEX.findAll(body).map { it.value.trimEnd('.', ',', ')') }.distinct().toList()

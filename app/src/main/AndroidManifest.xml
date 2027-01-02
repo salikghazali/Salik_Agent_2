@@ -146,6 +146,17 @@
             android:name=".automation.ActionApprovalReceiver"
             android:exported="false" />
 
+        <!-- >>>>>>>>>> CHANGE_START: Register non-exported ApprovalReceiver >>>>>>>>>> -->
+        <receiver
+            android:name=".domain.approval.ApprovalReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.salik.agent.domain.approval.ACTION_APPROVE" />
+                <action android:name="com.salik.agent.domain.approval.ACTION_DENY" />
+            </intent-filter>
+        </receiver>
+        <!-- <<<<<<<<<< CHANGE_END <<<<<<<<<< -->
+
         <receiver
             android:name=".feature.sms.SmsReceiver"
             android:exported="true"

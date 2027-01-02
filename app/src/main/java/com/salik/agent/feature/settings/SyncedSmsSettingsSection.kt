@@ -1,16 +1,16 @@
 package com.salik.agent.feature.settings
 
 import android.Manifest
-import android.content.pm.PackageManager
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import android.provider.Settings
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -18,6 +18,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,64 +30,79 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.salik.agent.core.i18n.SmsAppStrings
+import com.salik.agent.core.i18n.SmsStrKey
+import com.salik.agent.core.permissions.PermissionActionRow
+import com.salik.agent.core.permissions.PermissionNavigator
+import com.salik.agent.core.permissions.hasPermission
+import com.salik.agent.core.permissions.rememberRuntimePermissionRequester
+import com.salik.agent.data.model.AppLanguage
 import com.salik.agent.feature.sms.SmsSettingsStore
 import com.salik.agent.feature.sms.SuperSmsSettings
+import com.salik.agent.service.SalikAccessibilityService
+import com.salik.agent.service.notifications.SalikNotificationListenerService
 import com.salik.agent.ui.components.GlassCard
 import kotlinx.coroutines.launch
 
+// >>>>>>>>>> CHANGE_START: SyncedSmsSettingsSection (strict UR/HI/EN + working Settings intents) >>>>>>>>>>
 /**
- * Synced Super SMS configuration card mounted inside Settings → Integrations.
+ * Synced Super SMS configuration + real working Android permission actions
+ * mounted inside Settings → Integrations.
  */
 @Composable
 fun SyncedSmsSettingsSection(
     settingsStore: SmsSettingsStore,
+    language: AppLanguage = AppLanguage.ENGLISH,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle(SuperSmsSettings())
+    val accessibilityConnected by SalikAccessibilityService.isConnected.collectAsStateWithLifecycle()
 
-    var readSmsGranted by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED
-        )
-    }
-    var receiveSmsGranted by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
-        )
-    }
-    var calendarGranted by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
-        )
-    }
+    var readSmsGranted by remember { mutableStateOf(hasPermission(context, Manifest.permission.READ_SMS)) }
+    var receiveSmsGranted by remember { mutableStateOf(hasPermission(context, Manifest.permission.RECEIVE_SMS)) }
+    var calendarGranted by remember { mutableStateOf(hasPermission(context, Manifest.permission.WRITE_CALENDAR)) }
     var notifGranted by remember {
         mutableStateOf(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)
             } else true
         )
     }
+    var overlayGranted by remember { mutableStateOf(runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)) }
+    var notifListenerGranted by remember { mutableStateOf(SalikNotificationListenerService.isConnected.value) }
 
-    val smsLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { res ->
-        readSmsGranted = res[Manifest.permission.READ_SMS] == true || readSmsGranted
-        receiveSmsGranted = res[Manifest.permission.RECEIVE_SMS] == true || receiveSmsGranted
+    fun refreshPermissions() {
+        readSmsGranted = hasPermission(context, Manifest.permission.READ_SMS)
+        receiveSmsGranted = hasPermission(context, Manifest.permission.RECEIVE_SMS)
+        calendarGranted = hasPermission(context, Manifest.permission.WRITE_CALENDAR)
+        notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+        } else true
+        overlayGranted = runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+        notifListenerGranted = SalikNotificationListenerService.isConnected.value
     }
-    val calLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { res ->
-        calendarGranted = res[Manifest.permission.WRITE_CALENDAR] == true
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshPermissions()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val notifLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { ok ->
-        notifGranted = ok
+
+    val requestPermissions = rememberRuntimePermissionRequester {
+        refreshPermissions()
     }
+
+    val grantLabel = SmsAppStrings.get(SmsStrKey.GRANT, language)
+    val grantedLabel = SmsAppStrings.get(SmsStrKey.GRANTED, language)
 
     GlassCard(
         modifier = modifier
@@ -96,41 +112,49 @@ fun SyncedSmsSettingsSection(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = "Super SMS & Automation",
+                text = SmsAppStrings.get(SmsStrKey.SUPER_SMS_SETTINGS_TITLE, language),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
             )
-            SmsSettingToggle("Enable Super SMS", settings.enabled, "sms_toggle_enabled") {
+            SmsSettingToggle(SmsAppStrings.get(SmsStrKey.TOGGLE_ENABLE_SMS, language), settings.enabled, "sms_toggle_enabled") {
                 scope.launch { settingsStore.setEnabled(it) }
             }
-            SmsSettingToggle("Auto-Parse New SMS", settings.autoParseNewSms, "sms_toggle_autoparse") {
+            SmsSettingToggle(SmsAppStrings.get(SmsStrKey.TOGGLE_AUTO_PARSE, language), settings.autoParseNewSms, "sms_toggle_autoparse") {
                 scope.launch { settingsStore.setAutoParseNewSms(it) }
             }
-            SmsSettingToggle("Auto-Copy OTP (privacy off by default)", settings.autoCopyOtp, "sms_toggle_autocopy_otp") {
+            SmsSettingToggle(SmsAppStrings.get(SmsStrKey.TOGGLE_AUTO_COPY_OTP, language), settings.autoCopyOtp, "sms_toggle_autocopy_otp") {
                 scope.launch { settingsStore.setAutoCopyOtp(it) }
             }
-            SmsSettingToggle("Auto-Remind Bills", settings.autoRemindBills, "sms_toggle_autoremind") {
+            SmsSettingToggle(SmsAppStrings.get(SmsStrKey.TOGGLE_AUTO_REMIND_BILLS, language), settings.autoRemindBills, "sms_toggle_autoremind") {
                 scope.launch { settingsStore.setAutoRemindBills(it) }
             }
-            SmsSettingToggle("Auto-Save Travel to Calendar", settings.autoSaveTravelCalendar, "sms_toggle_autotravel") {
+            SmsSettingToggle(SmsAppStrings.get(SmsStrKey.TOGGLE_AUTO_SAVE_TRAVEL, language), settings.autoSaveTravelCalendar, "sms_toggle_autotravel") {
                 scope.launch { settingsStore.setAutoSaveTravelCalendar(it) }
             }
-            SmsSettingToggle("Hide Spam from Main List", settings.hideSpamFromMain, "sms_toggle_hidespam") {
+            SmsSettingToggle(SmsAppStrings.get(SmsStrKey.TOGGLE_HIDE_SPAM, language), settings.hideSpamFromMain, "sms_toggle_hidespam") {
                 scope.launch { settingsStore.setHideSpamFromMain(it) }
             }
 
             Text(
-                text = "AI Summary Language",
+                text = SmsAppStrings.get(SmsStrKey.SUMMARY_LANGUAGE, language),
                 style = MaterialTheme.typography.labelLarge
             )
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 SmsSettingsStore.ALLOWED_LANGUAGES.forEach { lang ->
+                    val chipText = when (lang) {
+                        "Urdu" -> SmsAppStrings.get(SmsStrKey.LANG_URDU, language)
+                        "Roman" -> SmsAppStrings.get(SmsStrKey.LANG_ROMAN, language)
+                        "English" -> SmsAppStrings.get(SmsStrKey.LANG_ENGLISH, language)
+                        else -> SmsAppStrings.get(SmsStrKey.LANG_AUTO, language)
+                    }
                     FilterChip(
                         selected = settings.aiSummaryLanguage == lang,
                         onClick = { scope.launch { settingsStore.setAiSummaryLanguage(lang) } },
-                        label = { Text(lang, maxLines = 1) },
+                        label = { Text(chipText, maxLines = 1) },
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("sms_lang_chip_${lang.lowercase()}")
@@ -140,19 +164,85 @@ fun SyncedSmsSettingsSection(
 
             HorizontalDivider()
 
-            SmsPermissionRow("READ_SMS", readSmsGranted) {
-                runCatching { smsLauncher.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)) }
+            Text(
+                text = SmsAppStrings.get(SmsStrKey.PERMISSIONS, language),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+            )
+
+            PermissionActionRow(
+                title = SmsAppStrings.get(SmsStrKey.ENABLE_SMS, language),
+                granted = readSmsGranted && receiveSmsGranted,
+                grantLabel = grantLabel,
+                grantedLabel = grantedLabel,
+                testTag = "perm_row_sms"
+            ) {
+                requestPermissions(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
             }
-            SmsPermissionRow("RECEIVE_SMS", receiveSmsGranted) {
-                runCatching { smsLauncher.launch(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)) }
+            PermissionActionRow(
+                title = SmsAppStrings.get(SmsStrKey.ENABLE_CALENDAR, language),
+                granted = calendarGranted,
+                grantLabel = grantLabel,
+                grantedLabel = grantedLabel,
+                testTag = "perm_row_calendar"
+            ) {
+                requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
             }
-            SmsPermissionRow("WRITE_CALENDAR", calendarGranted) {
-                runCatching { calLauncher.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)) }
-            }
-            SmsPermissionRow("POST_NOTIFICATIONS", notifGranted) {
+            PermissionActionRow(
+                title = SmsAppStrings.get(SmsStrKey.ENABLE_NOTIFICATIONS, language),
+                granted = notifGranted,
+                grantLabel = grantLabel,
+                grantedLabel = grantedLabel,
+                testTag = "perm_row_notifications"
+            ) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    runCatching { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                } else {
+                    PermissionNavigator.openAppNotificationSettings(context)
                 }
+            }
+            PermissionActionRow(
+                title = SmsAppStrings.get(SmsStrKey.ENABLE_ACCESSIBILITY, language),
+                granted = accessibilityConnected,
+                grantLabel = grantLabel,
+                grantedLabel = grantedLabel,
+                testTag = "perm_row_accessibility"
+            ) {
+                PermissionNavigator.openAccessibilitySettings(context)
+            }
+            PermissionActionRow(
+                title = SmsAppStrings.get(SmsStrKey.ENABLE_NOTIFICATION_LISTENER, language),
+                granted = notifListenerGranted,
+                grantLabel = grantLabel,
+                grantedLabel = grantedLabel,
+                testTag = "perm_row_notif_listener"
+            ) {
+                PermissionNavigator.openNotificationListenerSettings(context)
+            }
+            PermissionActionRow(
+                title = SmsAppStrings.get(SmsStrKey.ENABLE_OVERLAY, language),
+                granted = overlayGranted,
+                grantLabel = grantLabel,
+                grantedLabel = grantedLabel,
+                testTag = "perm_row_overlay"
+            ) {
+                PermissionNavigator.openOverlaySettings(context)
+            }
+            PermissionActionRow(
+                title = SmsAppStrings.get(SmsStrKey.ENABLE_BATTERY, language),
+                granted = false,
+                grantLabel = grantLabel,
+                grantedLabel = grantedLabel,
+                testTag = "perm_row_battery"
+            ) {
+                PermissionNavigator.openBatteryOptimizationSettings(context)
+            }
+            TextButton(
+                onClick = { PermissionNavigator.openAppDetailsSettings(context) },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("perm_open_app_details")
+            ) {
+                Text(SmsAppStrings.get(SmsStrKey.OPEN_APP_SETTINGS, language))
             }
         }
     }
@@ -180,31 +270,4 @@ private fun SmsSettingToggle(
         )
     }
 }
-
-@Composable
-private fun SmsPermissionRow(
-    label: String,
-    granted: Boolean,
-    onRequest: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, style = MaterialTheme.typography.bodySmall)
-        if (granted) {
-            Text(
-                text = "Granted",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.primary
-            )
-        } else {
-            TextButton(onClick = onRequest, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Grant")
-            }
-        }
-    }
-}
+// <<<<<<<<<< CHANGE_END <<<<<<<<<<

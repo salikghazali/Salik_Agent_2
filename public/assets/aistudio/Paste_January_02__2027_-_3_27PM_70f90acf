@@ -1,0 +1,865 @@
+# ==============================================================================
+# ==================== 1) MASTER PROMPT (AI STUDIO + CURSOR/ANDROID STUDIO) =====
+# ==============================================================================
+ROLE: Senior Android Kotlin + Jetpack Compose + Accessibility/Telephony/Audio Engineer.
+PROJECT: Salik Agent / FoneClaw (Jetpack Compose, Clean Architecture + MVVM, Hilt, Room, DataStore, WorkManager).
+
+STRICT RULES:
+- [DO NOT TOUCH] existing working Repositories/ViewModels/Room tables/features unless explicitly marked CHANGE_START.
+- All new code is additive and must compile with standard AndroidX + Material3.
+- UI Language MUST strictly follow user selection: URDU=>Urdu only (RTL), HINDI=>Hindi only (LTR), ENGLISH=>English only (LTR). Never mix labels.
+- Region MUST be INDIA: Currency INR (₹), Timezone Asia/Kolkata (+05:30), Phone +91, Indian Banks/Wallets/UPI/IRCTC/IndiGo/MakeMyTrip/RedBus examples, Indian date formats.
+
+FIX ISSUE 1 — PERMISSION & SETTINGS BUTTONS DO NOT REACT:
+- All permission buttons must trigger REAL actions:
+  * Runtime permissions (POST_NOTIFICATIONS, READ_SMS, RECEIVE_SMS, READ_CALENDAR, WRITE_CALENDAR, RECORD_AUDIO) -> ActivityResultContracts.RequestMultiplePermissions launcher registered at top-level Composable.
+  * Accessibility -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+  * Notification Listener -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+  * App Notifications -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS) with EXTRA_APP_PACKAGE
+  * Overlay -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, package Uri)
+  * Exact Alarm -> Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, package Uri)
+  * Battery Optimization -> Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, package Uri)
+  * App Details fallback -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, package Uri)
+- Always add Intent.FLAG_ACTIVITY_NEW_TASK and wrap in runCatching; if primary intent fails, fallback to App Details.
+- Super SMS permission CTA must call launcher for SMS+Notifications+Calendar and/or PermissionNavigator.openAppDetailsSettings(context).
+
+FIX ISSUE 2 — STRICT LANGUAGE SYNC (URDU / HINDI / ENGLISH):
+- Single source of truth: AppLanguage enum + DataStore key "app_language".
+- Remove hardcoded bilingual labels like "${cat.labelUr} / ${cat.labelEn}" -> use AppStrings.get(key, language).
+- Apply LocalLayoutDirection: URDU=RTL, HINDI/ENGLISH=LTR.
+- On language change, recompose immediately; do not keep stale English title with Urdu body.
+
+FIX ISSUE 3 — ADAPT ALL SMS/AI/EXAMPLES TO INDIA:
+- Default currency INR (₹), format Indian grouping.
+- SMS category keywords: HDFC/ICICI/SBI/Axis/Kotak/PNB/IDFC, Paytm/PhonePe/GPay/BHIM/CRED, IRCTC/IndiGo/Air India/Vistara/RedBus/MakeMyTrip, UPI, Aadhaar KYC/PAN/TRAI/CBI/Income Tax scam patterns.
+- Default timezone Asia/Kolkata, ISO reminders local IST.
+- Calendar events use TimeZone.getTimeZone("Asia/Kolkata").
+- AI Studio system prompt must say: currency INR by default for Indian banks/numbers; convert dates relative to Asia/Kolkata; examples use Delhi/Mumbai/Bengaluru.
+- Never use PKR/HBL/Lahore/Karachi in defaults; replace all with INR/Indian examples.
+
+CHANGE MARKER CONVENTION:
+- // >>>>>>>>>> CHANGE_START: [reason] >>>>>>>>>>
+- // <<<<<<<<<< CHANGE_END <<<<<<<<<<
+- Anything outside markers = [DO NOT TOUCH] legacy code.
+
+# ==============================================================================
+# ==================== 2) CODE START — COPY EVERYTHING BELOW ===================
+# ==============================================================================
+
+// >>>>>>>>>> CHANGE_START: AppRegionIndia (defaults changed PK -> IN) >>>>>>>>>>
+package com.salik.agent.core.region
+
+import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.*
+
+object AppRegionIndia {
+    const val COUNTRY_CODE = "IN"
+    const val DEFAULT_CURRENCY = "INR"
+    const val CURRENCY_SYMBOL = "₹"
+    const val TIMEZONE_ID = "Asia/Kolkata"
+    const val LOCALE_EN = "en-IN"
+    const val LOCALE_HI = "hi-IN"
+    const val LOCALE_UR = "ur-IN"
+
+    val indianBanks = listOf(
+        "HDFC Bank", "ICICI Bank", "State Bank of India", "SBI", "Axis Bank",
+        "Kotak Mahindra", "PNB", "Bank of Baroda", "Canara Bank", "Union Bank",
+        "IDFC First", "YES Bank", "IndusInd", "Federal Bank"
+    )
+    val indianWallets = listOf(
+        "Paytm", "PhonePe", "Google Pay", "GPay", "BHIM UPI", "Amazon Pay", "CRED", "Mobikwik"
+    )
+    val indianTravelProviders = listOf(
+        "IRCTC", "IndiGo", "Air India", "Vistara", "SpiceJet", "Akasa Air",
+        "MakeMyTrip", "Goibibo", "RedBus", "OYO", "Uber", "Ola"
+    )
+    val indianScamKeywords = listOf(
+        "aadhaar", "kyc", "pan card", "trai", "cbi", "income tax", "lottery",
+        "lucky draw", "prize", "urgent block", "sim block", "refund scam", "digital arrest"
+    )
+
+    fun formatInr(amount: Double?): String {
+        if (amount == null) return "₹0"
+        val fmt = NumberFormat.getCurrencyInstance(Locale("en", "IN"))
+        fmt.currency = Currency.getInstance("INR")
+        return fmt.format(amount)
+    }
+
+    fun formatDateIst(millis: Long, pattern: String = "dd MMM yyyy, hh:mm a"): String {
+        val sdf = SimpleDateFormat(pattern, Locale("en", "IN"))
+        sdf.timeZone = TimeZone.getTimeZone(TIMEZONE_ID)
+        return sdf.format(Date(millis))
+    }
+
+    fun istCalendar(): Calendar = Calendar.getInstance(TimeZone.getTimeZone(TIMEZONE_ID), Locale("en", "IN"))
+}
+
+// >>>>>>>>>> CHANGE_START: Strict Tri-Language Localization (UR/HI/EN) >>>>>>>>>>
+package com.salik.agent.core.i18n
+
+import android.content.Context
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.languageDataStore by preferencesDataStore("app_language_store")
+
+enum class AppLanguage(val code: String, val nativeName: String, val isRtl: Boolean) {
+    URDU("ur", "اردو", true),
+    HINDI("hi", "हिन्दी", false),
+    ENGLISH("en", "English", false);
+
+    companion object {
+        fun fromCode(c: String?) = entries.firstOrNull { it.code == c } ?: ENGLISH
+    }
+}
+
+class LanguageRepository(private val context: Context) {
+    private val key = stringPreferencesKey("app_language")
+    val languageFlow: Flow<AppLanguage> = context.languageDataStore.data.map {
+        AppLanguage.fromCode(it[key])
+    }
+    suspend fun setLanguage(lang: AppLanguage) {
+        context.languageDataStore.edit { it[key] = lang.code }
+    }
+}
+
+enum class StrKey {
+    SETTINGS, SUPER_SMS, PERMISSIONS, GRANT_PERMISSION, ENABLE_ACCESSIBILITY,
+    ENABLE_NOTIFICATION_LISTENER, ENABLE_NOTIFICATIONS, ENABLE_CALENDAR, ENABLE_SMS,
+    ALL, PERSONAL, TRANSACTION, PROMOTION, OTP, TRAVEL, BILL_REMINDER, SPAM, OTHER,
+    MONTHLY_SPEND, UPCOMING_BILLS, UPCOMING_TRAVELS, SEARCH_SMS_HINT, NO_SMS_FOUND,
+    COPY_OTP, MARK_SPAM, REMINDER_SET, SAVED_CALENDAR, LANGUAGE, URDU_LABEL,
+    HINDI_LABEL, ENGLISH_LABEL, REFRESH_SMS, DUE, TRIP, PNR
+}
+
+object AppStrings {
+    private val table: Map<AppLanguage, Map<StrKey, String>> = mapOf(
+        AppLanguage.ENGLISH to mapOf(
+            StrKey.SETTINGS to "Settings",
+            StrKey.SUPER_SMS to "Super SMS",
+            StrKey.PERMISSIONS to "Permissions",
+            StrKey.GRANT_PERMISSION to "Grant Permission",
+            StrKey.ENABLE_ACCESSIBILITY to "Enable Accessibility",
+            StrKey.ENABLE_NOTIFICATION_LISTENER to "Enable Notification Listener",
+            StrKey.ENABLE_NOTIFICATIONS to "Enable Notifications",
+            StrKey.ENABLE_CALENDAR to "Enable Calendar Permission",
+            StrKey.ENABLE_SMS to "Enable SMS Permission",
+            StrKey.ALL to "All", StrKey.PERSONAL to "Personal",
+            StrKey.TRANSACTION to "Transactions", StrKey.PROMOTION to "Promotions",
+            StrKey.OTP to "OTP", StrKey.TRAVEL to "Travel",
+            StrKey.BILL_REMINDER to "Bills", StrKey.SPAM to "Spam", StrKey.OTHER to "Other",
+            StrKey.MONTHLY_SPEND to "Monthly Spend",
+            StrKey.UPCOMING_BILLS to "Upcoming Bills",
+            StrKey.UPCOMING_TRAVELS to "Upcoming Travels",
+            StrKey.SEARCH_SMS_HINT to "Search SMS or ask AI (bills, travel, transactions)...",
+            StrKey.NO_SMS_FOUND to "No SMS found. Tap refresh or change filter.",
+            StrKey.COPY_OTP to "Copy OTP",
+            StrKey.MARK_SPAM to "Mark Spam",
+            StrKey.REMINDER_SET to "Reminder Set",
+            StrKey.SAVED_CALENDAR to "Saved to Calendar",
+            StrKey.LANGUAGE to "Language",
+            StrKey.URDU_LABEL to "Urdu", StrKey.HINDI_LABEL to "Hindi", StrKey.ENGLISH_LABEL to "English",
+            StrKey.REFRESH_SMS to "Refresh SMS",
+            StrKey.DUE to "Due", StrKey.TRIP to "Trip", StrKey.PNR to "PNR"
+        ),
+        AppLanguage.HINDI to mapOf(
+            StrKey.SETTINGS to "सेटिंग्स",
+            StrKey.SUPER_SMS to "सुपर एसएमएस",
+            StrKey.PERMISSIONS to "अनुमतियाँ",
+            StrKey.GRANT_PERMISSION to "अनुमति दें",
+            StrKey.ENABLE_ACCESSIBILITY to "एक्सेसिबिलिटी चालू करें",
+            StrKey.ENABLE_NOTIFICATION_LISTENER to "नोटिफिकेशन लिसनर चालू करें",
+            StrKey.ENABLE_NOTIFICATIONS to "नोटिफिकेशन चालू करें",
+            StrKey.ENABLE_CALENDAR to "कैलेंडर अनुमति दें",
+            StrKey.ENABLE_SMS to "एसएमएस अनुमति दें",
+            StrKey.ALL to "सभी", StrKey.PERSONAL to "व्यक्तिगत",
+            StrKey.TRANSACTION to "लेन-देन", StrKey.PROMOTION to "प्रोमोशन",
+            StrKey.OTP to "ओटीपी", StrKey.TRAVEL to "यात्रा",
+            StrKey.BILL_REMINDER to "बिल", StrKey.SPAM to "स्पैम", StrKey.OTHER to "अन्य",
+            StrKey.MONTHLY_SPEND to "इस माह खर्च",
+            StrKey.UPCOMING_BILLS to "आने वाले बिल",
+            StrKey.UPCOMING_TRAVELS to "आने वाली यात्राएँ",
+            StrKey.SEARCH_SMS_HINT to "एसएमएस खोजें या AI से पूछें (बिल, यात्रा, लेन-देन)...",
+            StrKey.NO_SMS_FOUND to "कोई एसएमएस नहीं मिला। रिफ्रेश करें या फ़िल्टर बदलें।",
+            StrKey.COPY_OTP to "ओटीपी कॉपी करें",
+            StrKey.MARK_SPAM to "स्पैम मार्क करें",
+            StrKey.REMINDER_SET to "रिमाइंडर सेट",
+            StrKey.SAVED_CALENDAR to "कैलेंडर में सेव",
+            StrKey.LANGUAGE to "भाषा",
+            StrKey.URDU_LABEL to "उर्दू", StrKey.HINDI_LABEL to "हिन्दी", StrKey.ENGLISH_LABEL to "अंग्रेज़ी",
+            StrKey.REFRESH_SMS to "एसएमएस रिफ्रेश करें",
+            StrKey.DUE to "देय", StrKey.TRIP to "यात्रा", StrKey.PNR to "पीएनआर"
+        ),
+        AppLanguage.URDU to mapOf(
+            StrKey.SETTINGS to "سیٹنگز",
+            StrKey.SUPER_SMS to "سپر ایس ایم ایس",
+            StrKey.PERMISSIONS to "اجازتیں",
+            StrKey.GRANT_PERMISSION to "اجازت دیں",
+            StrKey.ENABLE_ACCESSIBILITY to "ایکسیسبیلٹی آن کریں",
+            StrKey.ENABLE_NOTIFICATION_LISTENER to "نوٹیفکیشن لسنر آن کریں",
+            StrKey.ENABLE_NOTIFICATIONS to "نوٹیفکیشنز آن کریں",
+            StrKey.ENABLE_CALENDAR to "کیلنڈر کی اجازت دیں",
+            StrKey.ENABLE_SMS to "ایس ایم ایس کی اجازت دیں",
+            StrKey.ALL to "تمام", StrKey.PERSONAL to "ذاتی",
+            StrKey.TRANSACTION to "ٹرانزیکشنز", StrKey.PROMOTION to "پروموشنز",
+            StrKey.OTP to "او ٹی پی", StrKey.TRAVEL to "سفری",
+            StrKey.BILL_REMINDER to "بل", StrKey.SPAM to "سپیم", StrKey.OTHER to "دیگر",
+            StrKey.MONTHLY_SPEND to "اس ماہ خرچ",
+            StrKey.UPCOMING_BILLS to "آنے والے بل",
+            StrKey.UPCOMING_TRAVELS to "آنے والے سفر",
+            StrKey.SEARCH_SMS_HINT to "ایس ایم ایس تلاش کریں یا AI سے پوچھیں (بل، سفر، ٹرانزیکشن)...",
+            StrKey.NO_SMS_FOUND to "کوئی ایس ایم ایس نہیں ملا۔ ریفریش کریں یا فلٹر بدلیں۔",
+            StrKey.COPY_OTP to "او ٹی پی کاپی کریں",
+            StrKey.MARK_SPAM to "سپیم مارک کریں",
+            StrKey.REMINDER_SET to "ریمائنڈر سیٹ",
+            StrKey.SAVED_CALENDAR to "کیلنڈر میں محفوظ",
+            StrKey.LANGUAGE to "زبان",
+            StrKey.URDU_LABEL to "اردو", StrKey.HINDI_LABEL to "ہندی", StrKey.ENGLISH_LABEL to "انگلش",
+            StrKey.REFRESH_SMS to "ایس ایم ایس ریفریش کریں",
+            StrKey.DUE to "واجب الادا", StrKey.TRIP to "سفر", StrKey.PNR to "پی این آر"
+        )
+    )
+
+    fun get(key: StrKey, lang: AppLanguage): String =
+        table[lang]?.get(key) ?: table[AppLanguage.ENGLISH]!![key] ?: key.name
+}
+
+@Composable
+fun ProvideAppLanguage(language: AppLanguage, content: @Composable () -> Unit) {
+    val direction = if (language.isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+    CompositionLocalProvider(
+        LocalLayoutDirection provides direction,
+        LocalContext provides LocalContext.current,
+        content = content
+    )
+}
+
+// >>>>>>>>>> CHANGE_START: Working Permission & Settings Navigator >>>>>>>>>>
+package com.salik.agent.core.permissions
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+
+object PermissionNavigator {
+    private fun launchSafe(context: Context, intent: Intent): Boolean {
+        return runCatching {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        }.getOrElse { false }
+    }
+
+    fun openAppDetailsSettings(context: Context): Boolean {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+        }
+        return launchSafe(context, intent)
+    }
+
+    fun openAccessibilitySettings(context: Context): Boolean =
+        launchSafe(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            || openAppDetailsSettings(context)
+
+    fun openNotificationListenerSettings(context: Context): Boolean =
+        launchSafe(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            || openAppDetailsSettings(context)
+
+    fun openAppNotificationSettings(context: Context): Boolean {
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            }
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+            }
+        }
+        return launchSafe(context, intent) || openAppDetailsSettings(context)
+    }
+
+    fun openOverlaySettings(context: Context): Boolean {
+        val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+        }
+        return launchSafe(context, intent) || openAppDetailsSettings(context)
+    }
+
+    fun openExactAlarmSettings(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+            }
+            if (launchSafe(context, intent)) return true
+        }
+        return openAppDetailsSettings(context)
+    }
+
+    fun openBatteryOptimizationSettings(context: Context): Boolean {
+        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+        }
+        return launchSafe(context, intent) || openAppDetailsSettings(context)
+    }
+}
+
+@Composable
+fun rememberRuntimePermissionRequester(
+    onResult: (Map<String, Boolean>) -> Unit = {}
+): (Array<String>) -> Unit {
+    val launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result -> onResult(result) }
+    return { permissions -> launcher.launch(permissions) }
+}
+
+fun hasPermission(context: Context, permission: String): Boolean =
+    ContextCompat.checkSelfPermission(context, permission) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+
+@Composable
+fun PermissionActionRow(
+    title: String,
+    granted: Boolean,
+    onRequest: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(title, modifier = Modifier.weight(1f))
+        if (granted) {
+            Text("●", color = MaterialTheme.colorScheme.primary)
+        } else {
+            TextButton(onClick = onRequest) { Text("Grant") }
+        }
+    }
+}
+
+// >>>>>>>>>> CHANGE_START: India SMS Regex + AI Prompt (INR/Indian examples) >>>>>>>>>>
+package com.salik.agent.feature.sms
+
+import com.salik.agent.core.region.AppRegionIndia
+
+object SmsIndiaPrompt {
+    val SYSTEM_PROMPT = """
+        ROLE: You are "Salik Super SMS Intelligence Engine (India)".
+        Return ONLY valid JSON. Use INR by default for Indian banks/wallets/UPI.
+        Timezone: Asia/Kolkata (+05:30). Examples: HDFC/ICICI/SBI/Axis/Paytm/PhonePe/GPay/UPI/IRCTC/IndiGo/RedBus/MakeMyTrip.
+        Categories: PERSONAL, TRANSACTION, PROMOTION, OTP, TRAVEL, BILL_REMINDER, SPAM, OTHER.
+        Extract amount (INR), UPI/bank, txn_id, OTP code, bill due_date (ISO-8601 IST),
+        travel PNR/from/to/departure/checkin/checkout, reminder datetime, calendar_auto_save.
+        Spam signals: Aadhaar KYC, PAN, TRAI, CBI, Income Tax, lottery, digital arrest, urgent SIM block.
+    """.trimIndent()
+}
+
+class SmsParserEngineIndia(
+    private val aiParser: suspend (String, String, Long) -> String?
+) {
+    private val amountRegex = Regex(
+        "(?i)(?:₹|rs\\.?|inr|rupees|रुपये|روپے)\\s*([0-9,]+(?:\\.[0-9]+)?)|([0-9,]+(?:\\.[0-9]+)?)\\s*(?:₹|rs|inr|rupees|रुपये|روپے)"
+    )
+    private val otpRegex = Regex("(?i)(?:otp|code|pin|ओटीपी|कोड|او ٹی پی|کوڈ)[^0-9]{0,12}(\\d{4,8})")
+    private val pnrRegex = Regex("(?i)(?:pnr|ticket|booking)[^A-Z0-9]{0,5}([A-Z0-9]{5,12})")
+    private val dateRegex = Regex(
+        "(?i)(\\d{1,2}\\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\s*\\d{2,4}|\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4})"
+    )
+
+    suspend fun classifyFallback(sender: String, body: String): ParsedSmsSummary {
+        val lower = body.lowercase()
+        val amount = amountRegex.find(body)?.value?.replace(Regex("[^0-9.]"), "")?.toDoubleOrNull()
+        val otp = otpRegex.find(body)?.groupValues?.getOrNull(1)
+        val due = dateRegex.find(body)?.value
+        val pnr = pnrRegex.find(body)?.groupValues?.getOrNull(1)
+
+        val scam = AppRegionIndia.indianScamKeywords.any { lower.contains(it) } ||
+                lower.contains("click link") && lower.contains("kyc")
+
+        return when {
+            otp != null || lower.contains("otp") || lower.contains("verification code") ->
+                ParsedSmsSummary("OTP", otp = otp, amount = null, currency = "INR")
+            scam ->
+                ParsedSmsSummary("SPAM", isSpam = true)
+            listOf("sale", "offer", "discount", "cashback", "promo").any { lower.contains(it) } ->
+                ParsedSmsSummary("PROMOTION")
+            listOf("bill", "due", "electricity", "gas", "internet", "emi", "credit card", "बिल", "بل").any { lower.contains(it) } && due != null ->
+                ParsedSmsSummary("BILL_REMINDER", amount = amount, currency = "INR", dueDate = due)
+            listOf("irctc", "indigo", "air india", "vistara", "redbus", "makemytrip", "flight", "train", "hotel", "pnr", "टिकट", "ٹکٹ").any { lower.contains(it) } ->
+                ParsedSmsSummary("TRAVEL", pnr = pnr, currency = "INR", dueDate = due)
+            listOf("debited", "credited", "upi", "paytm", "phonepe", "gpay", "spent", "received", "balance", "txn").any { lower.contains(it) } && amount != null ->
+                ParsedSmsSummary("TRANSACTION", amount = amount, currency = "INR")
+            else -> ParsedSmsSummary("PERSONAL")
+        }
+    }
+}
+
+data class ParsedSmsSummary(
+    val category: String,
+    val amount: Double? = null,
+    val currency: String? = "INR",
+    val otp: String? = null,
+    val pnr: String? = null,
+    val dueDate: String? = null,
+    val isSpam: Boolean = false
+)
+
+// >>>>>>>>>> CHANGE_START: SuperSmsScreen (fix click -> permission + language sync + India) >>>>>>>>>>
+package com.salik.agent.feature.sms
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
+import com.salik.agent.core.i18n.*
+import com.salik.agent.core.permissions.*
+import com.salik.agent.core.region.AppRegionIndia
+import com.salik.agent.data.local.entity.SmsMessageEntity
+
+@Composable
+fun SuperSmsScreenSynced(
+    language: AppLanguage,
+    onBack: () -> Unit,
+    onAskSalik: (String) -> Unit,
+    viewModel: SuperSmsViewModel = hiltViewModel()
+) {
+    val context = LocalContext.current
+    val state by viewModel.uiState.collectAsState()
+    val requestPermissions = rememberRuntimePermissionRequester { result ->
+        if (result.values.any { it }) viewModel.refreshFromDevice()
+    }
+
+    val smsGranted = hasPermission(context, Manifest.permission.READ_SMS) &&
+            hasPermission(context, Manifest.permission.RECEIVE_SMS)
+    val calendarGranted = hasPermission(context, Manifest.permission.READ_CALENDAR) &&
+            hasPermission(context, Manifest.permission.WRITE_CALENDAR)
+    val notifGranted = if (Build.VERSION.SDK_INT >= 33)
+        hasPermission(context, Manifest.permission.POST_NOTIFICATIONS) else true
+
+    fun ensureSmsPermissions() {
+        val perms = mutableListOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
+        if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        requestPermissions(perms.toTypedArray())
+    }
+
+    fun ensureCalendarPermissions() {
+        requestPermissions(
+            arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
+        )
+    }
+
+    Scaffold(
+        containerColor = Color(0xFFF6F8FC),
+        topBar = {
+            Row(
+                Modifier.fillMaxWidth().padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null) }
+                Text(
+                    AppStrings.get(StrKey.SUPER_SMS, language),
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = {
+                    if (!smsGranted) ensureSmsPermissions() else viewModel.refreshFromDevice()
+                }) { Icon(Icons.Default.Refresh, null) }
+            }
+        }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+
+            // Permission strip — real click actions
+            if (!smsGranted || !calendarGranted || !notifGranted) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF7ED))
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (!smsGranted) {
+                            PermissionActionRow(
+                                title = AppStrings.get(StrKey.ENABLE_SMS, language),
+                                granted = false,
+                                onRequest = { ensureSmsPermissions() }
+                            )
+                        }
+                        if (!notifGranted) {
+                            PermissionActionRow(
+                                title = AppStrings.get(StrKey.ENABLE_NOTIFICATIONS, language),
+                                granted = false,
+                                onRequest = {
+                                    if (Build.VERSION.SDK_INT >= 33) {
+                                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                                    } else {
+                                        PermissionNavigator.openAppNotificationSettings(context)
+                                    }
+                                }
+                            )
+                        }
+                        if (!calendarGranted) {
+                            PermissionActionRow(
+                                title = AppStrings.get(StrKey.ENABLE_CALENDAR, language),
+                                granted = false,
+                                onRequest = { ensureCalendarPermissions() }
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
+            OutlinedTextField(
+                value = state.query,
+                onValueChange = viewModel::setQuery,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                placeholder = { Text(AppStrings.get(StrKey.SEARCH_SMS_HINT, language)) },
+                leadingIcon = { Icon(Icons.Default.Search, null) },
+                trailingIcon = {
+                    IconButton(onClick = { onAskSalik(state.query) }) {
+                        Icon(Icons.Default.AutoAwesome, null)
+                    }
+                },
+                shape = RoundedCornerShape(20.dp),
+                singleLine = true
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(SmsCategory.entries.toList(), key = { it.name }) { cat ->
+                    val labelKey = when (cat) {
+                        SmsCategory.ALL -> StrKey.ALL
+                        SmsCategory.PERSONAL -> StrKey.PERSONAL
+                        SmsCategory.TRANSACTION -> StrKey.TRANSACTION
+                        SmsCategory.PROMOTION -> StrKey.PROMOTION
+                        SmsCategory.OTP -> StrKey.OTP
+                        SmsCategory.TRAVEL -> StrKey.TRAVEL
+                        SmsCategory.BILL_REMINDER -> StrKey.BILL_REMINDER
+                        SmsCategory.SPAM -> StrKey.SPAM
+                        SmsCategory.OTHER -> StrKey.OTHER
+                    }
+                    FilterChip(
+                        selected = state.selectedCategory == cat,
+                        onClick = { viewModel.selectCategory(cat) },
+                        label = { Text(AppStrings.get(labelKey, language)) }
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+
+            if (state.selectedCategory == SmsCategory.ALL) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SummaryCard(
+                        title = AppStrings.get(StrKey.MONTHLY_SPEND, language),
+                        value = AppRegionIndia.formatInr(state.monthlySpend),
+                        modifier = Modifier.weight(1f)
+                    )
+                    SummaryCard(
+                        title = AppStrings.get(StrKey.UPCOMING_BILLS, language),
+                        value = "${state.upcomingBills.size}",
+                        modifier = Modifier.weight(1f)
+                    )
+                    SummaryCard(
+                        title = AppStrings.get(StrKey.UPCOMING_TRAVELS, language),
+                        value = "${state.upcomingTravels.size}",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
+            if (state.isLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
+
+            if (state.items.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(AppStrings.get(StrKey.NO_SMS_FOUND, language), color = Color.Gray)
+                }
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(state.items, key = { it.id }) { sms ->
+                        SyncedSmsCard(
+                            sms = sms,
+                            language = language,
+                            onCopyOtp = { otp ->
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("OTP", otp))
+                            },
+                            onMarkSpam = { viewModel.markSpam(sms.id) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryCard(title: String, value: String, modifier: Modifier = Modifier) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White)
+    ) {
+        Column(Modifier.padding(10.dp)) {
+            Text(title, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun SyncedSmsCard(
+    sms: SmsMessageEntity,
+    language: AppLanguage,
+    onCopyOtp: (String) -> Unit,
+    onMarkSpam: () -> Unit
+) {
+    val category = runCatching { SmsCategory.valueOf(sms.category) }.getOrDefault(SmsCategory.OTHER)
+    val badgeColor = when (category) {
+        SmsCategory.TRANSACTION -> Color(0xFF16A34A)
+        SmsCategory.BILL_REMINDER -> Color(0xFFD97706)
+        SmsCategory.TRAVEL -> Color(0xFF2563EB)
+        SmsCategory.OTP -> Color(0xFF7C3AED)
+        SmsCategory.PROMOTION -> Color(0xFFDB2777)
+        SmsCategory.SPAM -> Color(0xFFDC2626)
+        else -> Color(0xFF6B7280)
+    }
+    val categoryLabel = when (category) {
+        SmsCategory.ALL -> StrKey.ALL
+        SmsCategory.PERSONAL -> StrKey.PERSONAL
+        SmsCategory.TRANSACTION -> StrKey.TRANSACTION
+        SmsCategory.PROMOTION -> StrKey.PROMOTION
+        SmsCategory.OTP -> StrKey.OTP
+        SmsCategory.TRAVEL -> StrKey.TRAVEL
+        SmsCategory.BILL_REMINDER -> StrKey.BILL_REMINDER
+        SmsCategory.SPAM -> StrKey.SPAM
+        SmsCategory.OTHER -> StrKey.OTHER
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White)
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.background(badgeColor.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        AppStrings.get(categoryLabel, language),
+                        color = badgeColor,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(sms.sender, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(AppRegionIndia.formatDateIst(sms.timestamp, "dd MMM, hh:mm a"),
+                    style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+            }
+
+            Spacer(Modifier.height(6.dp))
+            val summary = when (language) {
+                AppLanguage.URDU -> sms.summaryUr
+                AppLanguage.HINDI -> sms.summaryEn ?: sms.summaryUr
+                AppLanguage.ENGLISH -> sms.summaryEn
+            } ?: sms.body
+            Text(summary, style = MaterialTheme.typography.bodyMedium)
+
+            sms.amount?.let {
+                Spacer(Modifier.height(4.dp))
+                Text(AppRegionIndia.formatInr(it), fontWeight = FontWeight.Bold)
+            }
+
+            if (!sms.billDueDate.isNullOrBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "${AppStrings.get(StrKey.DUE, language)}: ${sms.billDueDate.take(10)}",
+                    color = Color(0xFFD97706),
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
+            if (category == SmsCategory.TRAVEL) {
+                val trip = listOfNotNull(sms.travelFrom, sms.travelTo).joinToString(" → ")
+                if (trip.isNotBlank()) {
+                    Text("${AppStrings.get(StrKey.TRIP, language)}: $trip",
+                        color = Color(0xFF2563EB), style = MaterialTheme.typography.bodySmall)
+                }
+                sms.pnrOrTicket?.let {
+                    Text("${AppStrings.get(StrKey.PNR, language)}: $it", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (!sms.otpCode.isNullOrBlank()) {
+                    AssistChip(
+                        onClick = { onCopyOtp(sms.otpCode) },
+                        label = { Text(AppStrings.get(StrKey.COPY_OTP, language)) }
+                    )
+                }
+                if (sms.reminderNeeded) {
+                    AssistChip(
+                        onClick = {},
+                        label = { Text(AppStrings.get(StrKey.REMINDER_SET, language)) }
+                    )
+                }
+                if (sms.calendarEventId != null) {
+                    AssistChip(
+                        onClick = {},
+                        label = { Text(AppStrings.get(StrKey.SAVED_CALENDAR, language)) }
+                    )
+                }
+                if (category != SmsCategory.SPAM) {
+                    AssistChip(
+                        onClick = onMarkSpam,
+                        label = { Text(AppStrings.get(StrKey.MARK_SPAM, language)) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+// >>>>>>>>>> CHANGE_START: Working Settings/Permission Section (Notifications/Accessibility/Calendar) >>>>>>>>>>
+package com.salik.agent.feature.settings
+
+import android.Manifest
+import android.os.Build
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.salik.agent.core.i18n.*
+import com.salik.agent.core.permissions.*
+
+@Composable
+fun SyncedPermissionsAndLanguageSection(
+    language: AppLanguage,
+    onLanguageChange: (AppLanguage) -> Unit
+) {
+    val context = LocalContext.current
+    val requestPerms = rememberRuntimePermissionRequester()
+
+    val notifGranted = if (Build.VERSION.SDK_INT >= 33)
+        hasPermission(context, Manifest.permission.POST_NOTIFICATIONS) else true
+    val smsGranted = hasPermission(context, Manifest.permission.READ_SMS)
+    val calGranted = hasPermission(context, Manifest.permission.WRITE_CALENDAR)
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+
+        Text(AppStrings.get(StrKey.LANGUAGE, language), style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppLanguage.entries.forEach { lang ->
+                FilterChip(
+                    selected = language == lang,
+                    onClick = { onLanguageChange(lang) },
+                    label = { Text(lang.nativeName) }
+                )
+            }
+        }
+
+        HorizontalDivider()
+        Text(AppStrings.get(StrKey.PERMISSIONS, language), style = MaterialTheme.typography.titleMedium)
+
+        PermissionActionRow(
+            title = AppStrings.get(StrKey.ENABLE_NOTIFICATIONS, language),
+            granted = notifGranted,
+            onRequest = {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    requestPerms(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                } else {
+                    PermissionNavigator.openAppNotificationSettings(context)
+                }
+            }
+        )
+        PermissionActionRow(
+            title = AppStrings.get(StrKey.ENABLE_SMS, language),
+            granted = smsGranted,
+            onRequest = {
+                requestPerms(arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS))
+            }
+        )
+        PermissionActionRow(
+            title = AppStrings.get(StrKey.ENABLE_CALENDAR, language),
+            granted = calGranted,
+            onRequest = {
+                requestPerms(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
+            }
+        )
+        PermissionActionRow(
+            title = AppStrings.get(StrKey.ENABLE_ACCESSIBILITY, language),
+            granted = false,
+            onRequest = { PermissionNavigator.openAccessibilitySettings(context) }
+        )
+        PermissionActionRow(
+            title = AppStrings.get(StrKey.ENABLE_NOTIFICATION_LISTENER, language),
+            granted = false,
+            onRequest = { PermissionNavigator.openNotificationListenerSettings(context) }
+        )
+    }
+}
+
+// >>>>>>>>>> CHANGE_END <<<<<<<<<<
+
+// [DO NOT TOUCH] آپ کا پرانا باقی کا کوڈ یہاں سے نیچے ویسے ہی رہے گا۔
+
+# ==============================================================================
+# ==================== 3) CODE END =============================================
+# ==============================================================================

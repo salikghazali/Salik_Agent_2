@@ -52,6 +52,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.salik.agent.core.agent.SkillCatalog
 import com.salik.agent.data.local.db.AgentProfileEntity
 import com.salik.agent.data.local.db.WorkspaceRepository
+import com.salik.agent.data.model.AppLanguage
+import com.salik.agent.feature.agent.AgentOnboardingCard
 import com.salik.agent.ui.components.GlassCard
 import com.salik.agent.ui.components.LtrMonoText
 import com.salik.agent.ui.i18n.LocalSalikStrings
@@ -61,7 +63,9 @@ import kotlinx.coroutines.launch
 @Composable
 fun AgentsScreen(
     viewModel: AgentsViewModel,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    language: AppLanguage = AppLanguage.ENGLISH,
+    onRunExample: (String) -> Unit = {}
 ) {
     val strings = LocalSalikStrings.current
     val context = LocalContext.current
@@ -141,6 +145,14 @@ fun AgentsScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(bottom = 16.dp)
                     ) {
+                        // >>>>>>>>>> CHANGE_START: Show Agent onboarding examples >>>>>>>>>>
+                        item(key = "agent_onboarding_card") {
+                            AgentOnboardingCard(
+                                language = language,
+                                onRunExample = onRunExample
+                            )
+                        }
+                        // <<<<<<<<<< CHANGE_END <<<<<<<<<<
                         items(state.agents, key = { it.id }) { agent ->
                             val tools = WorkspaceRepository.parseStringList(agent.allowedToolsJson)
                             GlassCard(modifier = Modifier.fillMaxWidth()) {

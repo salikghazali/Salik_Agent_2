@@ -543,7 +543,22 @@ fun LiveScreen(
                             )
                         }
                     }
+                    // >>>>>>>>>> CHANGE_START: Localized Live Error Mapping (1007 in UR/HI/EN) >>>>>>>>>>
                     session.statusError?.let { err ->
+                        val activeLang = initialLanguage
+                        val mappedErr = when {
+                            session.lastCloseCode == 1007 && err.contains("AIza", ignoreCase = true) ->
+                                com.salik.agent.core.i18n.SmsAppStrings.get(com.salik.agent.core.i18n.SmsStrKey.LIVE_ERR_KEY_FORMAT, activeLang)
+                            session.lastCloseCode == 1007 ->
+                                com.salik.agent.core.i18n.SmsAppStrings.get(com.salik.agent.core.i18n.SmsStrKey.LIVE_ERR_1007, activeLang)
+                            err.contains("missing", ignoreCase = true) ->
+                                com.salik.agent.core.i18n.SmsAppStrings.get(com.salik.agent.core.i18n.SmsStrKey.LIVE_ERR_KEY_MISSING, activeLang)
+                            err.contains("401", true) || err.contains("403", true) || err.contains("expired", true) ->
+                                com.salik.agent.core.i18n.SmsAppStrings.get(com.salik.agent.core.i18n.SmsStrKey.LIVE_ERR_401_403, activeLang)
+                            err.contains("429", true) || err.contains("quota", true) ->
+                                com.salik.agent.core.i18n.SmsAppStrings.get(com.salik.agent.core.i18n.SmsStrKey.LIVE_ERR_429, activeLang)
+                            else -> err
+                        }
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
@@ -558,7 +573,7 @@ fun LiveScreen(
                                 Text(
                                     text = buildString {
                                         if (session.lastCloseCode != null) append("Code ${session.lastCloseCode} · ")
-                                        append(err)
+                                        append(mappedErr)
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer
@@ -579,8 +594,13 @@ fun LiveScreen(
                                                 .heightIn(min = 48.dp)
                                                 .testTag("live_retry_button")
                                         ) {
-                                            Text("Retry", maxLines = 1, softWrap = false)
+                                            Text(
+                                                com.salik.agent.core.i18n.SmsAppStrings.get(com.salik.agent.core.i18n.SmsStrKey.LIVE_RETRY, activeLang),
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
                                         }
+                    // <<<<<<<<<< CHANGE_END <<<<<<<<<<
                                         OutlinedButton(
                                             onClick = {
                                                 if (hasMicPermission) showHandsFreeFallback = true

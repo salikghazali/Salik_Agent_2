@@ -179,8 +179,9 @@ class CriticalApiAndAgentUpgradeTest {
         assertEquals("gemini-4-live", UserPreferences.normalizeLiveModel("gemini-4-live"))
 
         val wsUrl = LiveSetupBuilder.buildWsUrl("test-key-123")
-        assertTrue(wsUrl.startsWith("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="))
-        assertTrue(wsUrl.contains("key=test-key-123"))
+        assertEquals("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent", wsUrl)
+        assertFalse(wsUrl.contains("key="))
+        assertEquals("test-key-123", LiveSetupBuilder.buildHandshakeHeaders("test-key-123")["x-goog-api-key"])
 
         val setup = LiveSetupBuilder.buildSetupFrame(
             modelId = "gemini-live-1",

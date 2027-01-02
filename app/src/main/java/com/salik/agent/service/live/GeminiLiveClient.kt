@@ -288,24 +288,38 @@ class GeminiLiveClient(
         val apiKey = eligible.firstNotNullOfOrNull { entry ->
             keyVaultRepository.getDecryptedGeminiKey(entry.id).getOrNull()
         }
-        if (apiKey.isNullOrBlank()) {
+        // >>>>>>>>>> CHANGE_START: AIza key validation + valid Live fallback model >>>>>>>>>>
+        val cleanKey = apiKey.orEmpty().trim()
+        if (cleanKey.isBlank()) {
             stopSession(
-                errorMessage = "No active Gemini API key found. Add one in Settings.",
+                errorMessage = "Gemini API key missing — Settings → AI Services & Keys",
+                retryExhausted = true
+            )
+            return
+        }
+        if (!cleanKey.startsWith("AIza")) {
+            stopSession(
+                errorMessage = "Invalid API key format. AI Studio keys must start with 'AIza'.",
+                closeCode = 1007,
                 retryExhausted = true
             )
             return
         }
 
         val rawLiveModel = prefs.liveModel.trim()
-        val normalizedModel = UserPreferences.normalizeLiveModel(rawLiveModel)
-        val modelToUse = modelOverride ?: selectLiveModelForAttempt(normalizedModel, reconnectAttempt)
+        val requestedCandidate = modelOverride ?: selectLiveModelForAttempt(
+            UserPreferences.normalizeLiveModel(rawLiveModel),
+            reconnectAttempt
+        )
+        val modelToUse = resolveSafeLiveModel(requestedCandidate)
         val notice = when {
-            rawLiveModel.isNotBlank() && !com.salik.agent.data.remote.ModelFilter.isLiveModelId(rawLiveModel) ->
-                "Model '$rawLiveModel' does not support Live API. Falling back to '$modelToUse'."
+            rawLiveModel.isNotBlank() && rawLiveModel != modelToUse ->
+                "Model '$rawLiveModel' is not valid for Live API. Using '$modelToUse'."
             modelOverride != null ->
-                "Switched Live session to fallback model '$modelOverride'."
+                "Switched Live session to fallback model '$modelToUse'."
             else -> null
         }
+        // <<<<<<<<<< CHANGE_END <<<<<<<<<<
         lastRequestedModel = modelToUse
         val savedHandle = liveSessionStore.getHandle()
         val effectiveLivePrompt = "${prefs.buildPersonaInstruction()}\n\n$LIVE_SYSTEM_PROMPT"
@@ -356,9 +370,13 @@ class GeminiLiveClient(
             )
         }
 
+        // >>>>>>>>>> CHANGE_START: x-goog-api-key + Content-Type handshake headers >>>>>>>>>>
         val request = Request.Builder()
-            .url(LiveSetupBuilder.buildWsUrl(apiKey))
+            .url(LiveSetupBuilder.WS_URL)
+            .addHeader("x-goog-api-key", cleanKey)
+            .addHeader("Content-Type", "application/json")
             .build()
+        // <<<<<<<<<< CHANGE_END <<<<<<<<<<
 
         com.salik.agent.automation.AutomationDebugLog.vad(
             "Config",
@@ -596,7 +614,8 @@ class GeminiLiveClient(
         }
         reconnectAttempt++
         setupCompleted = false
-        val delayMs = if (immediate) 250L else (1000L shl reconnectAttempt.coerceAtMost(3)).coerceAtMost(8_000L)
+        // Exponential backoff: 1s, 2s, 4s (max 3 retries)
+        val delayMs = if (immediate) 250L else (1000L shl (reconnectAttempt - 1).coerceIn(0, 2)).coerceAtMost(4_000L)
         _uiState.update {
             it.copy(
                 connectionState = LiveConnectionState.RECONNECTING,
@@ -652,12 +671,34 @@ class GeminiLiveClient(
 
         fun isFatalCloseCode(code: Int?): Boolean = code != null && code in FATAL_CLOSE_CODES
 
+        // >>>>>>>>>> CHANGE_START: Safe Live models + accurate 1007 error mapping >>>>>>>>>>
+        const val SAFE_LIVE_DEFAULT_MODEL = "gemini-2.0-flash-exp"
+        const val SAFE_LIVE_NATIVE_AUDIO_MODEL = "gemini-2.5-flash-native-audio-preview-09-2025"
+
+        fun isValidApiKeyFormat(apiKey: String?): Boolean {
+            val clean = apiKey?.trim().orEmpty()
+            return clean.startsWith("AIza") && clean.length >= 10
+        }
+
+        fun resolveSafeLiveModel(rawModel: String?): String {
+            val clean = rawModel?.trim()?.removePrefix("models/").orEmpty()
+            return when {
+                clean.startsWith("gemini-2.0-flash-exp") -> clean
+                clean.startsWith("gemini-2.5-flash-native-audio") -> clean
+                else -> SAFE_LIVE_DEFAULT_MODEL
+            }
+        }
+
         fun classifyLiveError(code: Int?, rawMessage: String): String {
             val lower = rawMessage.lowercase()
             return when {
-                code == 401 || code == 403 || lower.contains("api key") || lower.contains("invalid_argument") && lower.contains("key") ->
-                    "Invalid Gemini API key. Check Settings -> AI Services & Keys."
-                code == 404 || code == 1007 || code == 1008 || lower.contains("not found") || lower.contains("not supported") ->
+                code == 1007 ->
+                    "API key not valid — check Settings -> AI Services & Keys and tap Retry."
+                code == 401 || code == 403 || lower.contains("api key") || (lower.contains("invalid_argument") && lower.contains("key")) ->
+                    "API key invalid or expired — check Settings -> AI Services & Keys."
+                code == 429 ->
+                    "Quota exceeded — please try again shortly."
+                code == 404 || code == 1008 || lower.contains("not found") || lower.contains("not supported") ->
                     "Selected model does not support Live API ($rawMessage)."
                 code == 408 || lower.contains("timeout") || lower.contains("network") || lower.contains("unable to resolve") ->
                     "Network timeout while connecting to Gemini Live: $rawMessage"
@@ -670,7 +711,8 @@ class GeminiLiveClient(
             setupCompleted: Boolean,
             code: Int?,
             alreadyOverridden: Boolean
-        ): Boolean = isFatal && !setupCompleted && code != 401 && !alreadyOverridden
+        ): Boolean = isFatal && !setupCompleted && code != 401 && code != 403 && code != 1007 && !alreadyOverridden
+        // <<<<<<<<<< CHANGE_END <<<<<<<<<<
 
         fun chooseAlternateLiveModel(currentModel: String): String {
             return if (currentModel == UserPreferences.DEFAULT_LIVE_MODEL) {

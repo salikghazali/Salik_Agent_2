@@ -426,6 +426,12 @@ fun BlueprintSettingsHost(
                             }
 
                             SettingsCategory.AUTOMATIONS_SCHEDULES -> {
+                                // >>>>>>>>>> CHANGE_START: Show ready workflow templates >>>>>>>>>>
+                                WorkflowTemplatesCard(
+                                    language = prefs.language,
+                                    onRunTemplate = onRunWorkflow
+                                )
+                                // <<<<<<<<<< CHANGE_END <<<<<<<<<<
                                 RoutinesSection()
                                 WorkflowMacrosSection(onRunMacro = onRunWorkflow)
                                 AlwaysOnSchedulesSection()
@@ -472,7 +478,8 @@ fun BlueprintSettingsHost(
                                         language = prefs.language
                                     )
                                     SyncedSmsSettingsSection(
-                                        settingsStore = graph.smsSettingsStore
+                                        settingsStore = graph.smsSettingsStore,
+                                        language = prefs.language
                                     )
                                 }
                             }

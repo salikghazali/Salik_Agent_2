@@ -55,12 +55,13 @@ class PatchFixesTest {
     }
 
     @Test
-    fun geminiLiveClient_retriesOnceWithAlternateModelExceptOn401() {
-        assertTrue(GeminiLiveClient.shouldRetryWithAlternateModel(isFatal = true, setupCompleted = false, code = 1007, alreadyOverridden = false))
+    fun geminiLiveClient_retriesOnceWithAlternateModelExceptOnInvalidKey() {
+        assertFalse(GeminiLiveClient.shouldRetryWithAlternateModel(isFatal = true, setupCompleted = false, code = 1007, alreadyOverridden = false))
         assertTrue(GeminiLiveClient.shouldRetryWithAlternateModel(isFatal = true, setupCompleted = false, code = 1008, alreadyOverridden = false))
         assertFalse(GeminiLiveClient.shouldRetryWithAlternateModel(isFatal = true, setupCompleted = false, code = 401, alreadyOverridden = false))
-        assertFalse(GeminiLiveClient.shouldRetryWithAlternateModel(isFatal = true, setupCompleted = true, code = 1007, alreadyOverridden = false))
-        assertFalse(GeminiLiveClient.shouldRetryWithAlternateModel(isFatal = true, setupCompleted = false, code = 1007, alreadyOverridden = true))
+        assertFalse(GeminiLiveClient.shouldRetryWithAlternateModel(isFatal = true, setupCompleted = false, code = 403, alreadyOverridden = false))
+        assertFalse(GeminiLiveClient.shouldRetryWithAlternateModel(isFatal = true, setupCompleted = true, code = 1008, alreadyOverridden = false))
+        assertFalse(GeminiLiveClient.shouldRetryWithAlternateModel(isFatal = true, setupCompleted = false, code = 1008, alreadyOverridden = true))
 
         assertEquals(
             UserPreferences.FALLBACK_LIVE_MODEL,

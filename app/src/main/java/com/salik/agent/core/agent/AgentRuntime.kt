@@ -524,20 +524,16 @@ class AgentRuntime(
                         break
                     }
 
-                    // Persist model's functionCall turn
-                    val callParts = JSONArray()
-                    if (turn.text.isNotBlank()) {
-                        callParts.put(JSONObject().put("text", turn.text))
-                    }
-                    turn.functionCalls.forEach { fc ->
-                        callParts.put(
-                            JSONObject().put(
-                                "functionCall",
-                                JSONObject().put("name", fc.name).put("args", fc.args)
-                            )
-                        )
-                    }
+                    // >>>>>>>>>> CHANGE_START: Forward exact model parts with thoughtSignature >>>>>>>>>>
+                    val callParts = com.salik.agent.domain.ai.ThoughtSignatureHistoryManager.buildModelParts(
+                        rawParts = turn.rawModelParts,
+                        fallbackText = turn.text,
+                        fallbackCalls = turn.functionCalls.map { fc ->
+                            Triple(fc.name, fc.args, fc.thoughtSignature)
+                        }
+                    )
                     transcript.put(JSONObject().put("role", "model").put("parts", callParts))
+                    // <<<<<<<<<< CHANGE_END <<<<<<<<<<
 
                     var pausedForApproval = false
                     for (fc in turn.functionCalls) {

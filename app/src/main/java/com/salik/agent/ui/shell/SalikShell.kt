@@ -322,10 +322,20 @@ fun SalikShell(
                                 agentRuntime = appGraph.agentRuntime
                             )
                         )
+                        // >>>>>>>>>> CHANGE_START: Wire language and example runner into AgentsScreen >>>>>>>>>>
+                        val agentPrefs by appGraph.settingsRepository.preferencesFlow.collectAsStateWithLifecycle(
+                            com.salik.agent.data.model.UserPreferences()
+                        )
                         AgentsScreen(
                             viewModel = vm,
-                            onOpenSettings = { navController.navigate(SalikDestination.SETTINGS.route) }
+                            onOpenSettings = { navController.navigate(SalikDestination.SETTINGS.route) },
+                            language = agentPrefs.language,
+                            onRunExample = { prompt ->
+                                pendingChatPrompt = prompt
+                                navigateTo(SalikDestination.CHAT)
+                            }
                         )
+                        // <<<<<<<<<< CHANGE_END <<<<<<<<<<
                     }
                     composable(SalikDestination.TASKS.route) {
                         val vm: TasksViewModel = viewModel(
@@ -615,6 +625,9 @@ fun SalikShell(
                         )
                     }
                     composable(SalikDestination.SUPER_SMS.route) {
+                        val smsPrefs by appGraph.settingsRepository.preferencesFlow.collectAsStateWithLifecycle(
+                            com.salik.agent.data.model.UserPreferences()
+                        )
                         val vm: com.salik.agent.feature.sms.SuperSmsViewModel = viewModel(
                             factory = com.salik.agent.feature.sms.SuperSmsViewModel.Factory(
                                 smsDao = appGraph.smsDao,
@@ -628,7 +641,8 @@ fun SalikShell(
                             onAskSalik = { prompt ->
                                 pendingChatPrompt = prompt
                                 navigateTo(SalikDestination.CHAT)
-                            }
+                            },
+                            language = smsPrefs.language
                         )
                     }
                 }

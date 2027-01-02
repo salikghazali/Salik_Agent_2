@@ -1112,19 +1112,16 @@ class ChatViewModel(
                 }
             }
 
-            val modelParts = JSONArray()
-            if (response.text.isNotBlank()) {
-                modelParts.put(JSONObject().put("text", response.text))
-            }
-            response.functionCalls.forEach { call ->
-                modelParts.put(
-                    JSONObject().put(
-                        "functionCall",
-                        JSONObject().put("name", call.name).put("args", call.args)
-                    )
-                )
-            }
+            // >>>>>>>>>> CHANGE_START: Forward exact model parts with thoughtSignature >>>>>>>>>>
+            val modelParts = com.salik.agent.domain.ai.ThoughtSignatureHistoryManager.buildModelParts(
+                rawParts = response.rawModelParts,
+                fallbackText = response.text,
+                fallbackCalls = response.functionCalls.map { call ->
+                    Triple(call.name, call.args, call.thoughtSignature)
+                }
+            )
             transcript.put(JSONObject().put("role", "model").put("parts", modelParts))
+            // <<<<<<<<<< CHANGE_END <<<<<<<<<<
 
             SalikMoodController.setState(RobotState.EXECUTING)
             val snap = ScreenSnapshotHolder.latestSnapshot

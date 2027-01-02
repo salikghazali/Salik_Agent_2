@@ -5,11 +5,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -49,6 +45,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,22 +59,32 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.salik.agent.core.i18n.SmsAppStrings
+import com.salik.agent.core.i18n.SmsStrKey
+import com.salik.agent.core.permissions.PermissionActionRow
+import com.salik.agent.core.permissions.PermissionNavigator
+import com.salik.agent.core.permissions.hasPermission
+import com.salik.agent.core.permissions.rememberRuntimePermissionRequester
+import com.salik.agent.core.region.AppRegionIndia
 import com.salik.agent.data.local.entity.SmsMessageEntity
+import com.salik.agent.data.model.AppLanguage
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
+// >>>>>>>>>> CHANGE_START: SuperSmsScreen (strict UR/HI/EN + real permissions + INR/IST) >>>>>>>>>>
 @Composable
 fun SuperSmsScreen(
     viewModel: SuperSmsViewModel,
     onBack: () -> Unit,
-    onAskSalik: (String) -> Unit
+    onAskSalik: (String) -> Unit,
+    language: AppLanguage = AppLanguage.ENGLISH
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -85,61 +92,80 @@ fun SuperSmsScreen(
     var pendingCallSms by remember { mutableStateOf<SmsMessageEntity?>(null) }
     var pendingCalendarSms by remember { mutableStateOf<SmsMessageEntity?>(null) }
 
-    val hasSmsPermission = remember {
+    var smsGranted by remember {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) ==
-                PackageManager.PERMISSION_GRANTED
+            hasPermission(context, Manifest.permission.READ_SMS) &&
+                hasPermission(context, Manifest.permission.RECEIVE_SMS)
+        )
+    }
+    var calendarGranted by remember {
+        mutableStateOf(
+            hasPermission(context, Manifest.permission.READ_CALENDAR) &&
+                hasPermission(context, Manifest.permission.WRITE_CALENDAR)
+        )
+    }
+    var notifGranted by remember {
+        mutableStateOf(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+            } else true
         )
     }
 
-    val smsPermLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { result ->
-        val readGranted = result[Manifest.permission.READ_SMS] == true
-        hasSmsPermission.value = readGranted
-        if (readGranted) viewModel.refreshFromDevice()
+    fun refreshPermissionFlags() {
+        smsGranted = hasPermission(context, Manifest.permission.READ_SMS) &&
+            hasPermission(context, Manifest.permission.RECEIVE_SMS)
+        calendarGranted = hasPermission(context, Manifest.permission.READ_CALENDAR) &&
+            hasPermission(context, Manifest.permission.WRITE_CALENDAR)
+        notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)
+        } else true
     }
 
-    val calendarPermLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { result ->
-        val ok = result[Manifest.permission.WRITE_CALENDAR] == true
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshPermissionFlags()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val requestPermissions = rememberRuntimePermissionRequester { result ->
+        refreshPermissionFlags()
+        val smsOk = result[Manifest.permission.READ_SMS] == true || smsGranted
+        if (smsOk) viewModel.refreshFromDevice()
         pendingCalendarSms?.let { sms ->
             viewModel.addTravelToCalendar(sms)
             pendingCalendarSms = null
         }
-        if (!ok) {
+        if (result.isNotEmpty() && result.values.all { !it }) {
             scope.launch {
-                snackbarHostState.showSnackbar("Calendar permission denied — saved inside app calendar.")
+                snackbarHostState.showSnackbar(SmsAppStrings.get(SmsStrKey.OPEN_APP_SETTINGS, language))
             }
         }
     }
 
-    val notifPermLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        scope.launch {
-            snackbarHostState.showSnackbar(
-                if (granted) "Bill & travel reminder notifications enabled." else "Notifications disabled."
-            )
+    fun ensureSmsPermissions() {
+        val perms = mutableListOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            perms.add(Manifest.permission.POST_NOTIFICATIONS)
         }
+        requestPermissions(perms.toTypedArray())
+    }
+
+    fun ensureCalendarPermissions() {
+        requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
     }
 
     LaunchedEffect(state.statusMessage) {
-        val msg = state.statusMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(msg)
-        viewModel.clearStatus()
-    }
-
-    LaunchedEffect(Unit) {
-        if (hasSmsPermission.value) {
-            viewModel.refreshFromDevice()
+        state.statusMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatus()
         }
     }
 
     val groupedByDate = remember(state.items) {
-        val fmt = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
-        state.items.groupBy { fmt.format(Date(it.timestamp)) }
+        state.items.groupBy { AppRegionIndia.formatDateIst(it.timestamp, "dd MMM yyyy") }
     }
 
     Scaffold(
@@ -153,10 +179,13 @@ fun SuperSmsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack, modifier = Modifier.testTag("super_sms_back")) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                    Icon(
+                        Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = SmsAppStrings.get(SmsStrKey.BACK, language)
+                    )
                 }
                 Text(
-                    text = "Super SMS / اسمارٹ ایس ایم ایس",
+                    text = SmsAppStrings.get(SmsStrKey.SUPER_SMS, language),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -166,33 +195,36 @@ fun SuperSmsScreen(
                     onClick = { showSearch = !showSearch },
                     modifier = Modifier.testTag("super_sms_search_toggle")
                 ) {
-                    Icon(if (showSearch) Icons.Outlined.Close else Icons.Outlined.Search, contentDescription = "Search")
+                    Icon(
+                        if (showSearch) Icons.Outlined.Close else Icons.Outlined.Search,
+                        contentDescription = SmsAppStrings.get(SmsStrKey.SEARCH, language)
+                    )
                 }
                 IconButton(
                     onClick = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            runCatching { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifGranted) {
+                            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                        } else {
+                            PermissionNavigator.openAppNotificationSettings(context)
                         }
                     },
                     modifier = Modifier.testTag("super_sms_notif_button")
                 ) {
-                    Icon(Icons.Outlined.Notifications, contentDescription = "Reminder notifications")
+                    Icon(
+                        Icons.Outlined.Notifications,
+                        contentDescription = SmsAppStrings.get(SmsStrKey.ENABLE_NOTIFICATIONS, language)
+                    )
                 }
                 IconButton(
                     onClick = {
-                        if (hasSmsPermission.value) {
-                            viewModel.refreshFromDevice()
-                        } else {
-                            runCatching {
-                                smsPermLauncher.launch(
-                                    arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
-                                )
-                            }
-                        }
+                        if (smsGranted) viewModel.refreshFromDevice() else ensureSmsPermissions()
                     },
                     modifier = Modifier.testTag("super_sms_refresh_button")
                 ) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = "Refresh SMS")
+                    Icon(
+                        Icons.Outlined.Refresh,
+                        contentDescription = SmsAppStrings.get(SmsStrKey.REFRESH_SMS, language)
+                    )
                 }
             }
         }
@@ -202,7 +234,7 @@ fun SuperSmsScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            if (showSearch || state.query.isNotBlank()) {
+            if (showSearch) {
                 OutlinedTextField(
                     value = state.query,
                     onValueChange = viewModel::setQuery,
@@ -210,11 +242,14 @@ fun SuperSmsScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 4.dp)
                         .testTag("super_sms_search_input"),
-                    placeholder = { Text("اس مہینے کے بل، کل کی فلائٹ، HBL...") },
+                    placeholder = { Text(SmsAppStrings.get(SmsStrKey.SEARCH_SMS_HINT, language), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingIcon = { Icon(Icons.Outlined.Search, null) },
                     trailingIcon = {
                         IconButton(onClick = { onAskSalik(viewModel.buildAskSalikPrompt(state.query)) }) {
-                            Icon(Icons.Outlined.AutoAwesome, contentDescription = "Ask Salik")
+                            Icon(
+                                Icons.Outlined.AutoAwesome,
+                                contentDescription = SmsAppStrings.get(SmsStrKey.ASK_SALIK, language)
+                            )
                         }
                     },
                     shape = RoundedCornerShape(22.dp),
@@ -222,7 +257,7 @@ fun SuperSmsScreen(
                 )
             }
 
-            // Filter Pills
+            // Strict single-language filter pills
             LazyRow(
                 modifier = Modifier.testTag("super_sms_filter_row"),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
@@ -232,7 +267,7 @@ fun SuperSmsScreen(
                     FilterChip(
                         selected = state.selectedCategory == cat,
                         onClick = { viewModel.selectCategory(cat) },
-                        label = { Text("${cat.labelUr} / ${cat.labelEn}", maxLines = 1) },
+                        label = { Text(SmsAppStrings.get(cat.strKey(), language), maxLines = 1) },
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("super_sms_filter_${cat.name.lowercase()}")
@@ -240,7 +275,7 @@ fun SuperSmsScreen(
                 }
             }
 
-            // Summary Cards
+            // Summary Cards (Indian INR ₹)
             if (state.selectedCategory == SmsCategory.ALL) {
                 Row(
                     modifier = Modifier
@@ -249,59 +284,76 @@ fun SuperSmsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     SummaryMetricCard(
-                        title = "اس ماہ کے اخراجات",
-                        value = "${state.monthlyCurrency} ${state.monthlySpend.toLong()}",
+                        title = SmsAppStrings.get(SmsStrKey.MONTHLY_SPEND, language),
+                        value = AppRegionIndia.formatAmount(state.monthlySpend, state.monthlyCurrency),
                         modifier = Modifier.weight(1.3f)
                     )
                     SummaryMetricCard(
-                        title = "آنے والے بل",
+                        title = SmsAppStrings.get(SmsStrKey.UPCOMING_BILLS, language),
                         value = "${state.upcomingBills.size}",
                         modifier = Modifier.weight(1f)
                     )
                     SummaryMetricCard(
-                        title = "آنے والا سفر",
+                        title = SmsAppStrings.get(SmsStrKey.UPCOMING_TRAVELS, language),
                         value = "${state.upcomingTravels.size}",
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
 
-            if (!hasSmsPermission.value) {
+            // Real working permission strip
+            if (!smsGranted || !notifGranted || !calendarGranted) {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f))
                 ) {
-                    Row(
-                        modifier = Modifier.padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                "SMS permission needed",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                            )
-                            Text(
-                                "Grant READ_SMS & RECEIVE_SMS to organize bills, travel tickets, OTPs, and spam privately on-device.",
-                                style = MaterialTheme.typography.bodySmall
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                        if (!smsGranted) {
+                            PermissionActionRow(
+                                title = SmsAppStrings.get(SmsStrKey.ENABLE_SMS, language),
+                                granted = false,
+                                grantLabel = SmsAppStrings.get(SmsStrKey.GRANT, language),
+                                grantedLabel = SmsAppStrings.get(SmsStrKey.GRANTED, language),
+                                testTag = "super_sms_grant_permission",
+                                onRequest = { ensureSmsPermissions() }
                             )
                         }
-                        Button(
-                            onClick = {
-                                runCatching {
-                                    smsPermLauncher.launch(
-                                        arrayOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS)
-                                    )
+                        if (!notifGranted) {
+                            PermissionActionRow(
+                                title = SmsAppStrings.get(SmsStrKey.ENABLE_NOTIFICATIONS, language),
+                                granted = false,
+                                grantLabel = SmsAppStrings.get(SmsStrKey.GRANT, language),
+                                grantedLabel = SmsAppStrings.get(SmsStrKey.GRANTED, language),
+                                testTag = "super_sms_grant_notif",
+                                onRequest = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                                    } else {
+                                        PermissionNavigator.openAppNotificationSettings(context)
+                                    }
                                 }
-                            },
+                            )
+                        }
+                        if (!calendarGranted) {
+                            PermissionActionRow(
+                                title = SmsAppStrings.get(SmsStrKey.ENABLE_CALENDAR, language),
+                                granted = false,
+                                grantLabel = SmsAppStrings.get(SmsStrKey.GRANT, language),
+                                grantedLabel = SmsAppStrings.get(SmsStrKey.GRANTED, language),
+                                testTag = "super_sms_grant_calendar",
+                                onRequest = { ensureCalendarPermissions() }
+                            )
+                        }
+                        TextButton(
+                            onClick = { PermissionNavigator.openAppDetailsSettings(context) },
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .testTag("super_sms_grant_permission")
+                                .testTag("super_sms_open_app_settings")
                         ) {
-                            Text("Allow")
+                            Text(SmsAppStrings.get(SmsStrKey.OPEN_APP_SETTINGS, language))
                         }
                     }
                 }
@@ -333,11 +385,11 @@ fun SuperSmsScreen(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "کوئی ایس ایم ایس نہیں ملا",
+                            text = SmsAppStrings.get(SmsStrKey.NO_SMS_FOUND, language),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold)
                         )
                         Text(
-                            text = "Tap Refresh after granting SMS permission or change the filter above.",
+                            text = SmsAppStrings.get(SmsStrKey.NO_SMS_SUBTITLE, language),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -360,19 +412,19 @@ fun SuperSmsScreen(
                         items(dayItems, key = { it.id }) { sms ->
                             SuperSmsCard(
                                 sms = sms,
+                                language = language,
                                 summaryLanguage = state.summaryLanguage,
                                 onCopyOtp = { otp ->
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     cm.setPrimaryClip(ClipData.newPlainText("OTP", otp))
-                                    scope.launch { snackbarHostState.showSnackbar("OTP copied securely.") }
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(SmsAppStrings.get(SmsStrKey.OTP_COPIED, language))
+                                    }
                                 },
                                 onMarkPaid = { viewModel.markPaid(sms.id, true) },
                                 onCreateReminder = { viewModel.createReminder(sms) },
                                 onAddToCalendar = {
-                                    val hasCal = ContextCompat.checkSelfPermission(
-                                        context, Manifest.permission.WRITE_CALENDAR
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (hasCal) {
+                                    if (calendarGranted) {
                                         viewModel.addTravelToCalendar(sms)
                                     } else {
                                         pendingCalendarSms = sms
@@ -396,19 +448,11 @@ fun SuperSmsScreen(
     pendingCalendarSms?.let { sms ->
         AlertDialog(
             onDismissRequest = { pendingCalendarSms = null },
-            title = { Text("Save Travel Event to Calendar") },
-            text = {
-                Text("Allow Calendar permission so Salik Agent can add \"${sms.summaryUr ?: sms.sender}\" with 24h and 2h travel alerts.")
-            },
+            title = { Text(SmsAppStrings.get(SmsStrKey.DIALOG_CALENDAR_TITLE, language)) },
+            text = { Text(SmsAppStrings.get(SmsStrKey.DIALOG_CALENDAR_BODY, language)) },
             confirmButton = {
-                Button(onClick = {
-                    runCatching {
-                        calendarPermLauncher.launch(
-                            arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
-                        )
-                    }
-                }) {
-                    Text("Allow Calendar")
+                Button(onClick = { ensureCalendarPermissions() }) {
+                    Text(SmsAppStrings.get(SmsStrKey.ALLOW_SAVE, language))
                 }
             },
             dismissButton = {
@@ -416,7 +460,7 @@ fun SuperSmsScreen(
                     viewModel.addTravelToCalendar(sms)
                     pendingCalendarSms = null
                 }) {
-                    Text("Save In-App Only")
+                    Text(SmsAppStrings.get(SmsStrKey.CANCEL, language))
                 }
             }
         )
@@ -425,23 +469,25 @@ fun SuperSmsScreen(
     pendingCallSms?.let { sms ->
         AlertDialog(
             onDismissRequest = { pendingCallSms = null },
-            title = { Text("Confirm Biller Call") },
-            text = {
-                Text("Approve opening your phone dialer to contact ${sms.billerName ?: sms.sender}? Salik never places calls automatically.")
-            },
+            title = { Text(SmsAppStrings.get(SmsStrKey.DIALOG_CALL_TITLE, language)) },
+            text = { Text(SmsAppStrings.get(SmsStrKey.DIALOG_CALL_BODY, language)) },
             confirmButton = {
                 Button(onClick = {
                     pendingCallSms = null
                     runCatching {
-                        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:")))
+                        context.startActivity(
+                            Intent(Intent.ACTION_DIAL, Uri.parse("tel:")).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        )
                     }
                 }) {
-                    Text("Open Dialer")
+                    Text(SmsAppStrings.get(SmsStrKey.OPEN_DIALER, language))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { pendingCallSms = null }) {
-                    Text("Cancel")
+                    Text(SmsAppStrings.get(SmsStrKey.CANCEL, language))
                 }
             }
         )
@@ -477,3 +523,4 @@ private fun SummaryMetricCard(
         }
     }
 }
+// <<<<<<<<<< CHANGE_END <<<<<<<<<<

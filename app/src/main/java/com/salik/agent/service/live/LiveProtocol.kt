@@ -74,11 +74,14 @@ object LiveSetupBuilder {
     const val WS_URL =
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
 
-    fun buildWsUrl(apiKey: String): String {
-        val encoded = runCatching { java.net.URLEncoder.encode(apiKey.trim(), "UTF-8") }
-            .getOrDefault(apiKey.trim())
-        return "$WS_URL?key=$encoded"
-    }
+    // >>>>>>>>>> CHANGE_START: x-goog-api-key HTTP header (no ?key= query parameter) >>>>>>>>>>
+    fun buildWsUrl(@Suppress("UNUSED_PARAMETER") apiKey: String = ""): String = WS_URL
+
+    fun buildHandshakeHeaders(apiKey: String): Map<String, String> = mapOf(
+        "x-goog-api-key" to apiKey.trim(),
+        "Content-Type" to "application/json"
+    )
+    // <<<<<<<<<< CHANGE_END <<<<<<<<<<
 
     fun buildSetupFrame(
         modelId: String,

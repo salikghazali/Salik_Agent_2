@@ -12,6 +12,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
+import com.salik.agent.core.i18n.SmsAppStrings
+import com.salik.agent.core.i18n.SmsStrKey
+import com.salik.agent.core.region.AppRegionIndia
 import com.salik.agent.data.local.db.MIGRATION_8_9
 import com.salik.agent.data.local.db.SalikDatabase
 import com.salik.agent.data.model.AppLanguage
@@ -44,7 +47,6 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], qualifiers = "w411dp-h915dp-xxhdpi")
@@ -53,16 +55,25 @@ class SuperSmsModuleTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private val fixedZone = ZoneId.of("UTC")
-    private val fixedNowMs = Instant.parse("2027-01-02T10:00:00Z").toEpochMilli()
+    private val fixedZone = AppRegionIndia.istZoneId
+    private val fixedNowMs = Instant.parse("2027-01-02T10:00:00+05:30").toEpochMilli()
 
     @Test
-    fun regexFallback_classifiesOtpBillTravelSpamAndTransaction() {
+    fun appRegionIndia_formatsInrAndIstCorrectly() {
+        assertEquals("IN", AppRegionIndia.COUNTRY_CODE)
+        assertEquals("INR", AppRegionIndia.DEFAULT_CURRENCY)
+        assertEquals("Asia/Kolkata", AppRegionIndia.TIMEZONE_ID)
+        val formatted = AppRegionIndia.formatInr(145750.0)
+        assertTrue("Expected rupee symbol and Indian grouping: $formatted", formatted.contains("₹") && formatted.contains("1,45,750"))
+    }
+
+    @Test
+    fun regexFallback_classifiesIndianOtpBillTravelScamAndUpiTransaction() {
         val engine = SmsParserEngine(clockNowMs = { fixedNowMs }, zoneId = fixedZone)
 
         // 1. OTP: code extracted, expiry min -> sec, never reminder/calendar
         val otp = engine.regexFallback(
-            RawSms(1L, "HBL-OTP", "Your HBL OTP is 482913. Valid for 5 minutes. Do not share.", fixedNowMs)
+            RawSms(1L, "HDFC-OTP", "Your HDFC OTP is 482913. Valid for 5 minutes. Do not share.", fixedNowMs)
         )
         assertEquals(SmsCategory.OTP, otp.category)
         assertEquals("482913", otp.otpCode)
@@ -70,58 +81,58 @@ class SuperSmsModuleTest {
         assertFalse(otp.reminderNeeded)
         assertFalse(otp.calendarAutoSave)
 
-        // 2. Bill reminder (PKR + due date)
+        // 2. Bill reminder (INR + due date)
         val bill = engine.regexFallback(
-            RawSms(2L, "HBL", "Your HBL credit card bill of PKR 45,750 is due on 2027-01-15. Pay to avoid charges.", fixedNowMs)
+            RawSms(2L, "HDFC", "Your HDFC credit card bill of Rs. 45,750 is due on 2027-01-15. Pay to avoid charges.", fixedNowMs)
         )
         assertEquals(SmsCategory.BILL_REMINDER, bill.category)
-        assertEquals("PKR", bill.currency)
+        assertEquals("INR", bill.currency)
         assertEquals(45750.0, bill.amount ?: 0.0, 0.01)
         assertTrue(bill.reminderNeeded)
         assertFalse(bill.calendarAutoSave)
 
-        // 3. Travel booking (PIA route + PNR + calendarAutoSave)
+        // 3. Travel booking (IndiGo DEL -> BOM + PNR + calendarAutoSave)
         val travel = engine.regexFallback(
-            RawSms(3L, "PIA", "Flight PK-304 confirmed from KHI to LHE PNR ABC123 departure 2027-01-03 14:30.", fixedNowMs)
+            RawSms(3L, "IndiGo", "Flight 6E-204 confirmed from DEL to BOM PNR ABC123 departure 2027-01-03 14:30.", fixedNowMs)
         )
         assertEquals(SmsCategory.TRAVEL, travel.category)
         assertEquals("ABC123", travel.pnrOrTicket)
         assertTrue(travel.calendarAutoSave)
         assertTrue(travel.reminderNeeded)
 
-        // 4. Spam / phishing link detection
+        // 4. Indian Scam (Aadhaar KYC / TRAI / Digital arrest)
         val spam = engine.regexFallback(
-            RawSms(4L, "+923001112222", "Congrats! You won a lottery prize of 500000! Urgent KYC verify at http://bit.ly/fake123", fixedNowMs)
+            RawSms(4L, "+919876543210", "Urgent: TRAI SIM block! Complete Aadhaar KYC at http://bit.ly/fake123", fixedNowMs)
         )
         assertEquals(SmsCategory.SPAM, spam.category)
         assertTrue(spam.isSpamOrPhishing)
         assertTrue(spam.links.isNotEmpty())
         assertFalse(spam.reminderNeeded)
 
-        // 5. Transaction debit
+        // 5. UPI Transaction debit (INR default)
         val txn = engine.regexFallback(
-            RawSms(5L, "HDFC", "INR 2,500 debited from your HDFC card at Amazon. Avl bal INR 18,400.", fixedNowMs)
+            RawSms(5L, "SBI-UPI", "INR 2,500 debited from your SBI account via PhonePe UPI. Avl bal INR 18,400.", fixedNowMs)
         )
         assertEquals(SmsCategory.TRANSACTION, txn.category)
-        assertEquals("DEBIT", txn.txnType)
+        assertEquals("UPI", txn.txnType)
         assertEquals("INR", txn.currency)
         assertEquals(2500.0, txn.amount ?: 0.0, 0.01)
     }
 
     @Test
-    fun regexFallback_handlesUrduRelativeDates() {
+    fun regexFallback_handlesUrduAndHindiRelativeDates() {
         val engine = SmsParserEngine(clockNowMs = { fixedNowMs }, zoneId = fixedZone)
         val expectedTomorrow = LocalDate.of(2027, 1, 3).toString()
         val expectedDayAfter = LocalDate.of(2027, 1, 4).toString()
 
         val kal = engine.regexFallback(
-            RawSms(10L, "PIA", "آپ کی فلائٹ کل لاہور کے لیے PNR XY9876", fixedNowMs)
+            RawSms(10L, "IRCTC", "आपकी ट्रेन कल दिल्ली से मुंबई PNR XY9876", fixedNowMs)
         )
         assertEquals(SmsCategory.TRAVEL, kal.category)
         assertTrue(kal.reminderDatetime?.startsWith(expectedTomorrow) == true || kal.departureDatetime?.startsWith(expectedTomorrow) == true)
 
         val parso = engine.regexFallback(
-            RawSms(11L, "KE", "بجلی کا بل PKR 8,500 پرسوں تک ادا کریں", fixedNowMs)
+            RawSms(11L, "BESCOM", "بجلی کا بل Rs. 8,500 پرسوں تک ادا کریں", fixedNowMs)
         )
         assertEquals(SmsCategory.BILL_REMINDER, parso.category)
         assertTrue(parso.billDueDate?.startsWith(expectedDayAfter) == true || parso.reminderDatetime?.startsWith(expectedDayAfter) == true)
@@ -130,21 +141,21 @@ class SuperSmsModuleTest {
     @Test
     fun parseJson_parsesExactSchemaWithMarkdownFences() {
         val engine = SmsParserEngine(clockNowMs = { fixedNowMs }, zoneId = fixedZone)
-        val raw = RawSms(99L, "HBL", "Your HBL credit card bill of PKR 45,750 is due on 2027-01-15.", fixedNowMs)
+        val raw = RawSms(99L, "HDFC", "Your HDFC credit card bill of Rs. 45,750 is due on 2027-01-15.", fixedNowMs)
         val json = """
             ```json
             {
               "category": "BILL_REMINDER",
-              "summary_ur": "ایچ بی ایل کریڈٹ کارڈ بل PKR 45,750 کی آخری تاریخ 15 جنوری 2027",
-              "summary_en": "HBL credit card bill of PKR 45,750 due on 2027-01-15",
+              "summary_ur": "ایچ ڈی ایف سی کریڈٹ کارڈ بل ₹45,750 کی آخری تاریخ 15 جنوری 2027",
+              "summary_en": "HDFC credit card bill of ₹45,750 due on 2027-01-15",
               "confidence": 0.96,
-              "sender_name": "HBL",
+              "sender_name": "HDFC",
               "amount": 45750,
-              "currency": "PKR",
+              "currency": "INR",
               "transaction": null,
               "otp": null,
               "bill": {
-                "biller_name": "HBL Credit Card",
+                "biller_name": "HDFC Credit Card",
                 "account_no": "XXXX-1234",
                 "due_date": "2027-01-15",
                 "amount": 45750,
@@ -153,8 +164,8 @@ class SuperSmsModuleTest {
               "travel": null,
               "reminder": {
                 "needed": true,
-                "title_ur": "ایچ بی ایل بل ادا کریں",
-                "datetime": "2027-01-15T09:00:00Z",
+                "title_ur": "ایچ ڈی ایف سی بل ادا کریں",
+                "datetime": "2027-01-15T09:00:00+05:30",
                 "advance_minutes": 1440,
                 "priority": "HIGH"
               },
@@ -169,8 +180,8 @@ class SuperSmsModuleTest {
 
         val parsed = engine.parseJson(raw, json)
         assertEquals(SmsCategory.BILL_REMINDER, parsed.category)
-        assertEquals("HBL Credit Card", parsed.billerName)
-        assertEquals("PKR", parsed.currency)
+        assertEquals("HDFC Credit Card", parsed.billerName)
+        assertEquals("INR", parsed.currency)
         assertEquals(45750.0, parsed.amount ?: 0.0, 0.01)
         assertEquals("2027-01-15", parsed.billDueDate)
         assertTrue(parsed.billRecurring)
@@ -191,38 +202,34 @@ class SuperSmsModuleTest {
             val dao = db.smsDao()
             val engine = SmsParserEngine(clockNowMs = { fixedNowMs }, zoneId = fixedZone)
 
-            val rawBill = RawSms(101L, "HBL", "Your HBL bill PKR 45,750 due on 2027-01-15.", fixedNowMs)
+            val rawBill = RawSms(101L, "HDFC", "Your HDFC bill Rs. 45,750 due on 2027-01-15.", fixedNowMs)
             val billEntity = engine.regexFallback(rawBill).toEntity(rawBill.bodyHash)
             dao.upsert(billEntity)
 
             assertNotNull(dao.findByHash(rawBill.bodyHash))
             assertNull(dao.findByHash("nonexistent_hash"))
 
-            val rawSpam = RawSms(102L, "Scam", "Claim your lottery prize now http://bit.ly/x", fixedNowMs + 1000)
+            val rawSpam = RawSms(102L, "Scam", "Income tax refund scam http://bit.ly/x", fixedNowMs + 1000)
             val spamEntity = engine.regexFallback(rawSpam).toEntity(rawSpam.bodyHash)
             dao.upsert(spamEntity)
 
-            val rawTravel = RawSms(103L, "PIA", "Flight PK-304 KHI to LHE PNR Z9Y8X7 departure 2027-01-03 14:30", fixedNowMs + 2000)
+            val rawTravel = RawSms(103L, "IndiGo", "Flight 6E-204 DEL to BOM PNR Z9Y8X7 departure 2027-01-03 14:30", fixedNowMs + 2000)
             val travelEntity = engine.regexFallback(rawTravel).toEntity(rawTravel.bodyHash)
             dao.upsert(travelEntity)
 
-            // Parameterized search safety against SQL injection literal
             val injectionResult = dao.search("' OR '1'='1").first()
             assertTrue(injectionResult.isEmpty())
 
-            val hblResult = dao.search("HBL").first()
-            assertEquals(1, hblResult.size)
+            val hdfcResult = dao.search("HDFC").first()
+            assertEquals(1, hdfcResult.size)
 
-            // Mark paid excludes bill from upcoming unpaid bills
             assertEquals(1, dao.observeUpcomingBills().first().size)
             dao.markPaid(billEntity.id, true)
             assertTrue(dao.observeUpcomingBills().first().isEmpty())
 
-            // Update calendar event id
             dao.updateCalendarEventId(travelEntity.id, 777L)
             assertEquals(777L, dao.findById(travelEntity.id)?.calendarEventId)
 
-            // Mark spam
             dao.markSpam(travelEntity.id)
             assertTrue(dao.findById(travelEntity.id)?.isSpamOrPhishing == true)
         } finally {
@@ -252,7 +259,6 @@ class SuperSmsModuleTest {
             val cursor = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='sms_messages'")
             assertTrue("sms_messages table should exist after MIGRATION_8_9", cursor.moveToFirst())
             cursor.close()
-            // Existing table remains intact
             val oldCursor = db.query("SELECT name FROM sqlite_master WHERE type='table' AND name='voice_command_history'")
             assertTrue("Existing table must be preserved", oldCursor.moveToFirst())
             oldCursor.close()
@@ -263,33 +269,47 @@ class SuperSmsModuleTest {
     }
 
     @Test
-    fun filterSms_handlesUrduNaturalLanguageAndSpamHiding() {
+    fun filterSms_handlesUrduHindiAndSpamHiding() {
         val engine = SmsParserEngine(clockNowMs = { fixedNowMs }, zoneId = fixedZone)
-        val bill = engine.regexFallback(RawSms(1L, "HBL", "Your HBL bill PKR 45,750 due on 2027-01-15.", fixedNowMs)).toEntity("h1")
-        val travel = engine.regexFallback(RawSms(2L, "PIA", "Flight PK-304 confirmed KHI to LHE PNR ABC123 departure 2027-01-03 14:30.", fixedNowMs)).toEntity("h2")
-        val hblTxn = engine.regexFallback(RawSms(3L, "HBL", "PKR 3,200 debited from your HBL account at Daraz.", fixedNowMs)).toEntity("h3")
-        val spam = engine.regexFallback(RawSms(4L, "Win", "You won a free lottery prize! http://bit.ly/spam", fixedNowMs)).toEntity("h4")
-        val all = listOf(bill, travel, hblTxn, spam)
+        val bill = engine.regexFallback(RawSms(1L, "HDFC", "Your HDFC bill Rs. 45,750 due on 2027-01-15.", fixedNowMs)).toEntity("h1")
+        val travel = engine.regexFallback(RawSms(2L, "IndiGo", "Flight 6E-204 confirmed DEL to BOM PNR ABC123 departure 2027-01-03 14:30.", fixedNowMs)).toEntity("h2")
+        val hdfcTxn = engine.regexFallback(RawSms(3L, "HDFC", "INR 3,200 debited from your HDFC account via UPI.", fixedNowMs)).toEntity("h3")
+        val spam = engine.regexFallback(RawSms(4L, "Win", "Digital arrest scam! http://bit.ly/spam", fixedNowMs)).toEntity("h4")
+        val all = listOf(bill, travel, hdfcTxn, spam)
 
         val noSpam = SuperSmsViewModel.filterSms(all, SmsCategory.ALL, "", hideSpamFromMain = true)
         assertEquals(3, noSpam.size)
         assertFalse(noSpam.any { it.category == SmsCategory.SPAM.name })
 
-        val billsQuery = SuperSmsViewModel.filterSms(all, SmsCategory.ALL, "اس مہینے کے بل", hideSpamFromMain = true)
-        assertEquals(1, billsQuery.size)
-        assertEquals(SmsCategory.BILL_REMINDER.name, billsQuery.first().category)
+        val billsUr = SuperSmsViewModel.filterSms(all, SmsCategory.ALL, "اس مہینے کے بل", hideSpamFromMain = true)
+        assertEquals(1, billsUr.size)
+        assertEquals(SmsCategory.BILL_REMINDER.name, billsUr.first().category)
 
-        val flightQuery = SuperSmsViewModel.filterSms(all, SmsCategory.ALL, "کل کی فلائٹ", hideSpamFromMain = true)
-        assertEquals(1, flightQuery.size)
-        assertEquals(SmsCategory.TRAVEL.name, flightQuery.first().category)
+        val billsHi = SuperSmsViewModel.filterSms(all, SmsCategory.ALL, "इस महीने के बिल", hideSpamFromMain = true)
+        assertEquals(1, billsHi.size)
+        assertEquals(SmsCategory.BILL_REMINDER.name, billsHi.first().category)
 
-        val hblTxnQuery = SuperSmsViewModel.filterSms(all, SmsCategory.ALL, "HBL کے ٹرانزیکشن", hideSpamFromMain = true)
-        assertEquals(1, hblTxnQuery.size)
-        assertEquals(SmsCategory.TRANSACTION.name, hblTxnQuery.first().category)
+        val flightUr = SuperSmsViewModel.filterSms(all, SmsCategory.ALL, "کل کی فلائٹ", hideSpamFromMain = true)
+        assertEquals(1, flightUr.size)
+        assertEquals(SmsCategory.TRAVEL.name, flightUr.first().category)
+
+        val hdfcTxnUr = SuperSmsViewModel.filterSms(all, SmsCategory.ALL, "HDFC کے ٹرانزیکشن", hideSpamFromMain = true)
+        assertEquals(1, hdfcTxnUr.size)
+        assertEquals(SmsCategory.TRANSACTION.name, hdfcTxnUr.first().category)
     }
 
     @Test
-    fun superSmsScreen_andSyncedSettingsSection_renderCorrectly() {
+    fun strictTriLanguageStrings_neverMixSlashLabels() {
+        assertEquals("Super SMS", SmsAppStrings.get(SmsStrKey.SUPER_SMS, AppLanguage.ENGLISH))
+        assertEquals("सुपर एसएमएस", SmsAppStrings.get(SmsStrKey.SUPER_SMS, AppLanguage.HINDI))
+        assertEquals("سپر ایس ایم ایس", SmsAppStrings.get(SmsStrKey.SUPER_SMS, AppLanguage.URDU))
+        assertFalse(SmsAppStrings.get(SmsStrKey.BILL_REMINDER, AppLanguage.ENGLISH).contains("/"))
+        assertFalse(SmsAppStrings.get(SmsStrKey.BILL_REMINDER, AppLanguage.HINDI).contains("/"))
+        assertFalse(SmsAppStrings.get(SmsStrKey.BILL_REMINDER, AppLanguage.URDU).contains("/"))
+    }
+
+    @Test
+    fun superSmsScreen_rendersSingleLanguageAndPermissionStrip() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.inMemoryDatabaseBuilder(ctx, SalikDatabase::class.java)
             .allowMainThreadQueries()
@@ -312,15 +332,16 @@ class SuperSmsModuleTest {
                         SuperSmsScreen(
                             viewModel = vm,
                             onBack = {},
-                            onAskSalik = {}
+                            onAskSalik = {},
+                            language = AppLanguage.ENGLISH
                         )
                     }
                 }
             }
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Super SMS", substring = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Super SMS").assertIsDisplayed()
             composeRule.onNodeWithTag("super_sms_search_toggle").assertIsDisplayed()
-            composeRule.onNodeWithTag("super_sms_filter_all").assertIsDisplayed()
+            composeRule.onNodeWithTag("super_sms_grant_permission").assertIsDisplayed()
             composeRule.onNodeWithTag("super_sms_filter_row")
                 .performScrollToNode(androidx.compose.ui.test.hasTestTag("super_sms_filter_travel"))
             composeRule.onNodeWithTag("super_sms_filter_travel").assertIsDisplayed()
@@ -333,7 +354,7 @@ class SuperSmsModuleTest {
     }
 
     @Test
-    fun syncedSmsSettingsSection_rendersControlsAndDefaults() {
+    fun syncedSmsSettingsSection_rendersPermissionsAndDefaults() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val settingsStore = SmsSettingsStore(ctx)
         val defaults = runBlocking { settingsStore.current() }
@@ -345,13 +366,17 @@ class SuperSmsModuleTest {
         composeRule.setContent {
             CompositionLocalProvider(LocalSalikStrings provides stringsFor(AppLanguage.ENGLISH)) {
                 SalikTheme(language = AppLanguage.ENGLISH) {
-                    SyncedSmsSettingsSection(settingsStore = settingsStore)
+                    SyncedSmsSettingsSection(
+                        settingsStore = settingsStore,
+                        language = AppLanguage.ENGLISH
+                    )
                 }
             }
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("synced_sms_settings_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("sms_lang_chip_urdu").assertIsDisplayed()
-        composeRule.onNodeWithTag("sms_lang_chip_english").assertIsDisplayed()
+        composeRule.onNodeWithTag("perm_row_accessibility").assertIsDisplayed()
+        composeRule.onNodeWithTag("perm_row_notif_listener").assertIsDisplayed()
+        composeRule.onNodeWithTag("perm_open_app_details").assertIsDisplayed()
     }
 }

@@ -18,16 +18,20 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
+// >>>>>>>>>> CHANGE_START: Preserve thoughtSignature and raw model parts >>>>>>>>>>
 data class AgentFunctionCall(
     val name: String,
-    val args: JSONObject
+    val args: JSONObject,
+    val thoughtSignature: String? = null
 )
 
 data class AgentModelTurnResponse(
     val text: String,
     val functionCalls: List<AgentFunctionCall>,
-    val totalTokensUsed: Int
+    val totalTokensUsed: Int,
+    val rawModelParts: JSONArray? = null
 )
+// <<<<<<<<<< CHANGE_END <<<<<<<<<<
 
 interface AgentModelGateway {
     suspend fun generateWithTools(
@@ -127,11 +131,17 @@ class GeminiAgentModelGateway(
         val textBuilder = StringBuilder()
         val calls = mutableListOf<AgentFunctionCall>()
 
+        var rawModelParts: JSONArray? = null
+
         if (candidates != null && candidates.length() > 0) {
             val parts = candidates.optJSONObject(0)
                 ?.optJSONObject("content")
                 ?.optJSONArray("parts")
             if (parts != null) {
+                // >>>>>>>>>> CHANGE_START: Capture exact raw parts and thoughtSignature >>>>>>>>>>
+                rawModelParts = JSONArray(parts.toString())
+                com.salik.agent.domain.ai.ThoughtSignatureHistoryManager.recordModelParts(rawModelParts)
+                // <<<<<<<<<< CHANGE_END <<<<<<<<<<
                 for (i in 0 until parts.length()) {
                     val part = parts.optJSONObject(i) ?: continue
                     val text = part.optString("text", "")
@@ -144,7 +154,10 @@ class GeminiAgentModelGateway(
                         val name = fnObj.optString("name", "")
                         val args = fnObj.optJSONObject("args") ?: JSONObject()
                         if (name.isNotBlank()) {
-                            calls.add(AgentFunctionCall(name = name, args = args))
+                            // >>>>>>>>>> CHANGE_START: Extract thoughtSignature / thought_signature >>>>>>>>>>
+                            val sig = com.salik.agent.domain.ai.ThoughtSignatureHistoryManager.extractSignature(part)
+                            calls.add(AgentFunctionCall(name = name, args = args, thoughtSignature = sig))
+                            // <<<<<<<<<< CHANGE_END <<<<<<<<<<
                         }
                     }
                 }
@@ -155,7 +168,8 @@ class GeminiAgentModelGateway(
         return AgentModelTurnResponse(
             text = textBuilder.toString(),
             functionCalls = calls,
-            totalTokensUsed = tokens
+            totalTokensUsed = tokens,
+            rawModelParts = rawModelParts
         )
     }
 
@@ -168,20 +182,9 @@ class GeminiAgentModelGateway(
          * safely rewritten to `"user"` so Gemini never fails with HTTP 400.
          */
         fun sanitizeTranscriptForGemini(transcript: JSONArray): JSONArray {
-            val clean = JSONArray()
-            for (i in 0 until transcript.length()) {
-                val item = transcript.optJSONObject(i) ?: continue
-                val copy = JSONObject(item.toString())
-                val rawRole = copy.optString("role", "user").trim().lowercase()
-                val validRole = when (rawRole) {
-                    "model", "assistant" -> "model"
-                    "function", "tool", "user" -> "user"
-                    else -> "user"
-                }
-                copy.put("role", validRole)
-                clean.put(copy)
-            }
-            return clean
+            // >>>>>>>>>> CHANGE_START: Enforce thoughtSignature preservation on history >>>>>>>>>>
+            return com.salik.agent.domain.ai.ThoughtSignatureHistoryManager.ensureSignatures(transcript)
+            // <<<<<<<<<< CHANGE_END <<<<<<<<<<
         }
 
         fun buildGeminiToolRequestJson(
