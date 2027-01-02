@@ -33,15 +33,13 @@ class GeminiLive1007FixTest {
     }
 
     @Test
-    fun resolveSafeLiveModel_rejectsInvalidModelsAndFallsBackToFlashExp() {
-        assertEquals("gemini-2.0-flash-exp", GeminiLiveClient.resolveSafeLiveModel("gemini-4-live"))
-        assertEquals("gemini-2.0-flash-exp", GeminiLiveClient.resolveSafeLiveModel("gemini-2.0-flash-live"))
-        assertEquals("gemini-2.0-flash-exp", GeminiLiveClient.resolveSafeLiveModel("gemini-live-1"))
-        assertEquals("gemini-2.0-flash-exp", GeminiLiveClient.resolveSafeLiveModel("gemini-2.0-flash-exp"))
-        assertEquals(
-            "gemini-2.5-flash-native-audio-preview-09-2025",
-            GeminiLiveClient.resolveSafeLiveModel("models/gemini-2.5-flash-native-audio-preview-09-2025")
-        )
+    fun resolveSafeLiveModel_acceptsGeminiLive1And4AndRejectsInvalidModels() {
+        assertEquals("gemini-live-1", GeminiLiveClient.resolveSafeLiveModel("gemini-live-1"))
+        assertEquals("gemini-live-1", GeminiLiveClient.resolveSafeLiveModel("models/gemini-live-1"))
+        assertEquals("gemini-4-live", GeminiLiveClient.resolveSafeLiveModel("gemini-4-live"))
+        assertEquals("gemini-live-1", GeminiLiveClient.resolveSafeLiveModel("gemini-2.0-flash-exp"))
+        assertEquals("gemini-live-1", GeminiLiveClient.resolveSafeLiveModel("gemini-2.0-flash-live"))
+        assertEquals("gemini-live-1", GeminiLiveClient.resolveSafeLiveModel(""))
     }
 
     @Test
@@ -73,6 +71,10 @@ class GeminiLive1007FixTest {
 
         val msg1007 = GeminiLiveClient.classifyLiveError(1007, "API key not valid")
         assertTrue(msg1007.contains("API key not valid", ignoreCase = true))
+
+        val msg1008 = GeminiLiveClient.classifyLiveError(1008, "Requested entity was not found")
+        assertTrue(msg1008.contains("v1beta", ignoreCase = true))
+        assertTrue(msg1008.contains("models/gemini-live-1", ignoreCase = true))
 
         val ur = SmsAppStrings.get(SmsStrKey.LIVE_ERR_1007, AppLanguage.URDU)
         val hi = SmsAppStrings.get(SmsStrKey.LIVE_ERR_1007, AppLanguage.HINDI)

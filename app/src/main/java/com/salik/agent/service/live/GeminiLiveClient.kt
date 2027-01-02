@@ -307,13 +307,14 @@ class GeminiLiveClient(
         }
 
         val rawLiveModel = prefs.liveModel.trim()
+        val normalizedRaw = rawLiveModel.removePrefix("models/")
         val requestedCandidate = modelOverride ?: selectLiveModelForAttempt(
             UserPreferences.normalizeLiveModel(rawLiveModel),
             reconnectAttempt
         )
         val modelToUse = resolveSafeLiveModel(requestedCandidate)
         val notice = when {
-            rawLiveModel.isNotBlank() && rawLiveModel != modelToUse ->
+            normalizedRaw.isNotBlank() && normalizedRaw != modelToUse && modelOverride == null ->
                 "Model '$rawLiveModel' is not valid for Live API. Using '$modelToUse'."
             modelOverride != null ->
                 "Switched Live session to fallback model '$modelToUse'."
@@ -671,9 +672,9 @@ class GeminiLiveClient(
 
         fun isFatalCloseCode(code: Int?): Boolean = code != null && code in FATAL_CLOSE_CODES
 
-        // >>>>>>>>>> CHANGE_START: Safe Live models + accurate 1007 error mapping >>>>>>>>>>
-        const val SAFE_LIVE_DEFAULT_MODEL = "gemini-2.0-flash-exp"
-        const val SAFE_LIVE_NATIVE_AUDIO_MODEL = "gemini-2.5-flash-native-audio-preview-09-2025"
+        // >>>>>>>>>> CHANGE_START: Valid Live models (gemini-live-1 / gemini-4-live) + v1beta 1007/1008 mapping >>>>>>>>>>
+        const val SAFE_LIVE_DEFAULT_MODEL = "gemini-live-1"
+        const val SAFE_LIVE_FALLBACK_MODEL = "gemini-4-live"
 
         fun isValidApiKeyFormat(apiKey: String?): Boolean {
             val clean = apiKey?.trim().orEmpty()
@@ -682,9 +683,9 @@ class GeminiLiveClient(
 
         fun resolveSafeLiveModel(rawModel: String?): String {
             val clean = rawModel?.trim()?.removePrefix("models/").orEmpty()
-            return when {
-                clean.startsWith("gemini-2.0-flash-exp") -> clean
-                clean.startsWith("gemini-2.5-flash-native-audio") -> clean
+            return when (clean) {
+                SAFE_LIVE_DEFAULT_MODEL -> SAFE_LIVE_DEFAULT_MODEL
+                SAFE_LIVE_FALLBACK_MODEL -> SAFE_LIVE_FALLBACK_MODEL
                 else -> SAFE_LIVE_DEFAULT_MODEL
             }
         }
@@ -699,7 +700,7 @@ class GeminiLiveClient(
                 code == 429 ->
                     "Quota exceeded — please try again shortly."
                 code == 404 || code == 1008 || lower.contains("not found") || lower.contains("not supported") ->
-                    "Selected model does not support Live API ($rawMessage)."
+                    "Model not found or unsupported — ensure API version v1beta and model models/gemini-live-1 ($rawMessage)."
                 code == 408 || lower.contains("timeout") || lower.contains("network") || lower.contains("unable to resolve") ->
                     "Network timeout while connecting to Gemini Live: $rawMessage"
                 else -> rawMessage.ifBlank { "Connection error (code=${code ?: "unknown"})." }
