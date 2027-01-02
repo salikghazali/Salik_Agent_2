@@ -44,13 +44,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.salik.agent.data.local.KeyVaultRepository
 import com.salik.agent.data.local.SettingsRepository
+import com.salik.agent.data.local.db.VoiceCommandHistoryRepository
 import com.salik.agent.data.model.AppLanguage
 import com.salik.agent.data.model.SpeechLanguage
 import com.salik.agent.data.model.ThemeMode
 import com.salik.agent.data.model.UserPreferences
 import com.salik.agent.data.model.VaultSnapshot
 import com.salik.agent.ui.components.GlassCard
+import com.salik.agent.ui.voice.BilingualVoiceCommandParser
 import com.salik.agent.ui.voice.HandsFreeVoiceCommandCard
+import com.salik.agent.ui.voice.VoiceCommandHistoryCard
 import com.salik.agent.ui.voice.VoiceCommandIntent
 import kotlinx.coroutines.launch
 
@@ -66,6 +69,7 @@ fun SecureSettingsPanel(
     vault: VaultSnapshot,
     settingsRepository: SettingsRepository,
     keyVaultRepository: KeyVaultRepository,
+    voiceCommandHistoryRepository: VoiceCommandHistoryRepository? = null,
     onOpenChat: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -442,40 +446,64 @@ fun SecureSettingsPanel(
         }
 
         // 4. Hands-Free Speech-to-Text Commands (Urdu & English)
-        HandsFreeVoiceCommandCard(
-            appLanguage = lang,
-            onCommand = { spoken, intent ->
-                when (intent) {
-                    is VoiceCommandIntent.SwitchLanguage -> {
-                        scope.launch {
-                            settingsRepository.setLanguage(intent.language)
-                            settingsRepository.setSpeechLanguage(
-                                if (intent.language == AppLanguage.URDU) SpeechLanguage.URDU else SpeechLanguage.ENGLISH
-                            )
-                        }
-                        statusNotice = "Switched language via voice: ${intent.language.name}"
+        val dispatchVoiceCommand: (String, VoiceCommandIntent) -> Unit = { spoken, intent ->
+            val outcomeMessage = when (intent) {
+                is VoiceCommandIntent.SwitchLanguage -> {
+                    scope.launch {
+                        settingsRepository.setLanguage(intent.language)
+                        settingsRepository.setSpeechLanguage(
+                            if (intent.language == AppLanguage.URDU) SpeechLanguage.URDU else SpeechLanguage.ENGLISH
+                        )
                     }
-                    is VoiceCommandIntent.ToggleAutoSpeak -> {
-                        scope.launch { settingsRepository.setAutoSpeakReplies(intent.enabled) }
-                        statusNotice = if (intent.enabled) "Auto-speak enabled." else "Auto-speak muted."
-                    }
-                    VoiceCommandIntent.OpenChat -> onOpenChat()
-                    VoiceCommandIntent.StopListening -> {
-                        statusNotice = when (lang) {
-                            AppLanguage.URDU -> "وائس کمانڈ بند کر دی گئی۔"
-                            AppLanguage.HINDI -> "वॉइस कमांड बंद किया गया।"
-                            AppLanguage.ENGLISH -> "Voice listening stopped."
-                        }
-                    }
-                    VoiceCommandIntent.OpenSettings -> {
-                        statusNotice = "Already in Settings."
-                    }
-                    is VoiceCommandIntent.GeneralQuery -> {
-                        statusNotice = spoken
+                    "Switched language via voice: ${intent.language.name}"
+                }
+                is VoiceCommandIntent.ToggleAutoSpeak -> {
+                    scope.launch { settingsRepository.setAutoSpeakReplies(intent.enabled) }
+                    if (intent.enabled) "Auto-speak enabled." else "Auto-speak muted."
+                }
+                VoiceCommandIntent.OpenChat -> {
+                    onOpenChat()
+                    "Opened Chat screen."
+                }
+                VoiceCommandIntent.StopListening -> {
+                    when (lang) {
+                        AppLanguage.URDU -> "وائس کمانڈ بند کر دی گئی۔"
+                        AppLanguage.HINDI -> "वॉइस कमांड बंद किया गया।"
+                        AppLanguage.ENGLISH -> "Voice listening stopped."
                     }
                 }
+                VoiceCommandIntent.OpenSettings -> "Already in Settings."
+                is VoiceCommandIntent.GeneralQuery -> spoken
             }
+            statusNotice = outcomeMessage
+            voiceCommandHistoryRepository?.let { repo ->
+                val detectedLocale = if (spoken.any { it in '\u0600'..'\u06FF' }) "ur-PK" else "en-US"
+                scope.launch {
+                    repo.record(
+                        transcript = spoken,
+                        intentType = intent::class.simpleName ?: "GeneralQuery",
+                        localeTag = detectedLocale,
+                        executionResult = outcomeMessage,
+                        succeeded = true
+                    )
+                }
+            }
+        }
+
+        HandsFreeVoiceCommandCard(
+            appLanguage = lang,
+            onCommand = dispatchVoiceCommand
         )
+
+        voiceCommandHistoryRepository?.let { historyRepo ->
+            VoiceCommandHistoryCard(
+                repository = historyRepo,
+                appLanguage = lang,
+                onReplayCommand = { transcript ->
+                    dispatchVoiceCommand(transcript, BilingualVoiceCommandParser.parse(transcript))
+                }
+            )
+        }
     }
 
     if (showResetPrefsDialog) {

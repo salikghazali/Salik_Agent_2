@@ -68,7 +68,11 @@ android {
   testOptions {
     unitTests {
       isIncludeAndroidResources = true
-      all { it.maxHeapSize = "1536m" }
+      all {
+        it.maxHeapSize = "1536m"
+        // Prevent Robolectric 4.16.1 ZipFileSystemProvider collision across mixed-SDK sandboxes.
+        it.forkEvery = 1
+      }
     }
   }
 }

@@ -77,9 +77,11 @@ import com.salik.agent.data.local.entity.WorkspaceFileEntity
         AutomationRunEntity::class,
         EvidenceEntity::class,
         AuditEventEntity::class,
-        UsageMetricEntity::class
+        UsageMetricEntity::class,
+        // Additive Voice Command History entity (v8)
+        VoiceCommandHistoryEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class SalikDatabase : RoomDatabase() {
@@ -87,6 +89,7 @@ abstract class SalikDatabase : RoomDatabase() {
     abstract fun agentDao(): AgentDao
     abstract fun workspaceDao(): WorkspaceDao
     abstract fun telegramDao(): TelegramDao
+    abstract fun voiceCommandHistoryDao(): VoiceCommandHistoryDao
 
     // Additive Full Blueprint DAOs (v7)
     abstract fun bpTaskDao(): TaskDao
@@ -355,7 +358,8 @@ abstract class SalikDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
                     )
                     .build()
                     .also { instance = it }

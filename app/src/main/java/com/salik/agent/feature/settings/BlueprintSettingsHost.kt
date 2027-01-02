@@ -73,6 +73,7 @@ import com.salik.agent.ui.settings.SettingsUiState
 import com.salik.agent.ui.settings.SettingsViewModel
 import com.salik.agent.ui.settings.VoiceAudioSettingsSection
 import com.salik.agent.ui.settings.WorkflowMacrosSection
+import com.salik.agent.ui.settings.ZariaCloudWebhookCard
 
 /**
  * Live 15-category Settings host using the single [SettingsRootNavGraph]
@@ -298,6 +299,7 @@ fun BlueprintSettingsHost(
                                         vault = current.vault,
                                         settingsRepository = graph.settingsRepository,
                                         keyVaultRepository = graph.keyVaultRepository,
+                                        voiceCommandHistoryRepository = graph.voiceCommandHistoryRepository,
                                         onOpenChat = onOpenChat
                                     )
                                 }
@@ -463,6 +465,13 @@ fun BlueprintSettingsHost(
                                     onTogglePinnedOnHome = { id, pinned -> scope.launch { appGraph?.settingsSyncValidator?.setPluginPinnedOnHome(id, pinned) } },
                                     language = prefs.language
                                 )
+                                appGraph?.let { graph ->
+                                    ZariaCloudWebhookCard(
+                                        preferences = graph.zariaEndpointPreferences,
+                                        client = graph.zariaCloudWebhookClient,
+                                        language = prefs.language
+                                    )
+                                }
                             }
 
                             SettingsCategory.WORKSPACE_FILES -> {

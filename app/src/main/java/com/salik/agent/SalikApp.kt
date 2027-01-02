@@ -97,6 +97,16 @@ class AppGraph(val app: Application) {
         com.salik.agent.data.local.db.WorkflowMacroRepository(database.workspaceDao())
     val telegramRepository: com.salik.agent.data.local.db.TelegramRepository =
         com.salik.agent.data.local.db.TelegramRepository(database.telegramDao())
+    val voiceCommandHistoryRepository: com.salik.agent.data.local.db.VoiceCommandHistoryRepository =
+        com.salik.agent.data.local.db.VoiceCommandHistoryRepository(database.voiceCommandHistoryDao())
+    val zariaEndpointPreferences: com.salik.agent.data.local.ZariaEndpointPreferences =
+        com.salik.agent.data.local.ZariaEndpointPreferences(
+            settingsDataStore = app.salikSettingsDataStore,
+            vaultDataStore = app.salikKeyVaultDataStore,
+            cipherEngine = cipherEngine
+        )
+    val zariaCloudWebhookClient: com.salik.agent.data.remote.ZariaCloudWebhookClient =
+        com.salik.agent.data.remote.ZariaCloudWebhookClient()
 
     val cooldownTracker: KeyCooldownTracker = KeyCooldownTracker()
 

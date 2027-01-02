@@ -173,6 +173,41 @@ fun HandsFreeVoiceCommandCard(
                 }
             }
 
+            // Interactive glowing orb & dynamic waveform reacting to mic amplitude
+            GlowingVoiceOrbWidget(
+                audioLevel = speechState.normalizedLevel,
+                isListening = speechState.isListening,
+                onToggleMic = {
+                    if (!hasMicPermission) {
+                        runCatching { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }
+                    } else if (speechState.isListening) {
+                        speechManager.stopListening()
+                    } else {
+                        speechManager.startListening()
+                    }
+                },
+                statusLabel = when {
+                    !hasMicPermission -> when (appLanguage) {
+                        AppLanguage.URDU -> "مائیک کی اجازت درکار ہے"
+                        AppLanguage.HINDI -> "माइक की अनुमति चाहिए"
+                        AppLanguage.ENGLISH -> "Tap orb to allow mic"
+                    }
+                    speechState.isListening -> when (appLanguage) {
+                        AppLanguage.URDU -> "سن رہا ہوں..."
+                        AppLanguage.HINDI -> "सुन रहा हूँ..."
+                        AppLanguage.ENGLISH -> "Listening live..."
+                    }
+                    else -> when (appLanguage) {
+                        AppLanguage.URDU -> "بولنے کے لیے آرب پر ٹیپ کریں"
+                        AppLanguage.HINDI -> "बोलने के लिए ऑर्ब पर टैप करें"
+                        AppLanguage.ENGLISH -> "Tap orb to speak"
+                    }
+                },
+                orbSize = 132.dp,
+                waveformHeight = 36.dp,
+                testTagPrefix = "hands_free_voice_orb"
+            )
+
             // Locale selector pills: Urdu / English / Auto
             Row(
                 modifier = Modifier.fillMaxWidth(),
