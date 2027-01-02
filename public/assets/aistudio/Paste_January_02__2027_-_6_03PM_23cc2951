@@ -1,0 +1,786 @@
+# ==============================================================================
+# ==================== 1) MASTER PROMPT (AI STUDIO / CURSOR) ===================
+# ==============================================================================
+ROLE: Senior Android Kotlin + Jetpack Compose + Clean Architecture Engineer.
+PROJECT: Salik Agent / FoneClaw (Light theme: white cards, #7C6CFF purple/blue accent, black circular ▶ buttons, bottom pill nav with center sparkles/mascot).
+
+STRICT RULES:
+- [DO NOT TOUCH] existing working Repositories/ViewModels/Room tables unless inside CHANGE_START.
+- Additive changes only.
+
+FIX 1 — STRICT SETTINGS ROUTING & FILTERING (NO DUPLICATE 15-ITEM LIST):
+- Bottom gear icon opens Settings Home (15 categories).
+- Clicking ANY category (General, AI Models, API Keys, Voice, Mobile Control, Agents, Skills, Memory, Automations, Integrations, Workspace, Security, Notifications, Backup, Diagnostics) must open ONLY that category's filtered detail screen.
+- NEVER show the 15-category list again inside a category screen.
+- Remove nested gear / "All Settings" buttons inside sub-settings.
+- Each category detail screen must render ONLY its own SettingItem list via SettingsCategoryRegistry.getItems(categoryId).
+- Quick Settings rows (Personality, Voice, Offline Models, AI Services, Tool Management, Telegram Bot, System Dashboard) must map directly to their corresponding detail screen, not reopen Settings Home.
+
+FIX 2 — PLUGIN STORE CURATION (REMOVE CORE/BUILT-IN ITEMS):
+- REMOVE from Plugin Store because they are core features/settings, not installable plugins:
+  * BotFather / Telegram Bot (already in Settings → Integrations; phone can't click BotFather externally as plugin)
+  * Gemini Live (already built-in Voice & Audio)
+  * System Dashboard (already in Settings/Home quick settings)
+  * Agent Tasks (core Task Center)
+  * AI Services (already Settings → AI Models & Providers)
+  * Tool Controls (RO-R5 policy hub → belongs in Settings → Tool Management / Security)
+  * Local Backup (Settings → Backup & Restore)
+- KEEP as real Plugins / Modules:
+  * Mail connector
+  * Calendar
+  * Daily tasks
+  * Voice Notes
+  * Travel plans
+  * Custom News
+  * Sports updates
+  * Artist updates
+  * Daily Briefing (or merge under Custom News & Sports banner)
+  * Private Finance (Local SMS income/expense)
+  * Web Search (Keyless DuckDuckGo optional add-on)
+  * Skill Catalog (Curated SKILL.md store)
+  * Info Inbox (Opt-in notifications hub)
+
+FIX 3 — PLUGIN DEEP FUNCTIONALITY & ROUTING (NO SETTINGS HIJACK):
+- Clicking ANY plugin card or "Info Inbox" must open its DEDICATED plugin screen, never Settings.
+- Voice Notes plugin: Record (pause/resume/stop), list recordings, collections, play/pause, local or AI transcription, summarize, ask FoneClaw about note, share/delete.
+- Calendar plugin: Month/Week toggle, category legend (Work/Personal/Family/Other), + Add event, swipe/arrows prev-next, AND automatic injection of parsed SMS Travel & Bill reminders into calendar events (deduplicated via smsId/eventId).
+- Daily Tasks plugin: 7-day strip, forward/back date, scheduled vs unscheduled to-dos, check/uncheck persists, add task.
+- Travel Plans plugin: Trip cards, editable day-by-day itinerary, preparation checklist, linked to calendar & tasks.
+- Mail Connector plugin: Empty state Add mailbox; configured state sidebar (Mailboxes, Unread, Inbox, Scheduled) + tabs Mail summary / Message details + Ask FoneClaw mail Q&A + Reply requires Approval.
+- Custom News / Sports / Artist updates: All/Read/Unread tabs, Mark all read, Add scheduled fetch task, empty state.
+- Private Finance plugin: Parses TRANSACTION SMS locally, shows monthly income/expense summary, category breakdown.
+- Info Inbox: Dedicated opt-in notification hub screen with categories/toggles, never opens generic Settings.
+- "What I Can Do" templates: Clicking ▶ play button must execute/insert the template prompt into Agent/Chat (or open template runner), NEVER open Settings. Star toggles favorite.
+
+CHANGE MARKERS:
+- // >>>>>>>>>> CHANGE_START: [reason] >>>>>>>>>>
+- // <<<<<<<<<< CHANGE_END <<<<<<<<<<
+
+# ==============================================================================
+# ==================== 2) CODE START — COPY EVERYTHING BELOW ===================
+# ==============================================================================
+
+// >>>>>>>>>> CHANGE_START: Strict SettingsCategoryRegistry & Filtered Nav (fixes duplicate settings list) >>>>>>>>>>
+package com.salik.agent.feature.settings
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+
+data class SettingsCategoryDef(
+    val id: String,
+    val titleEn: String,
+    val icon: ImageVector
+)
+
+val settingsCategories15 = listOf(
+    SettingsCategoryDef("general", "General", Icons.Default.Settings),
+    SettingsCategoryDef("ai_models", "AI Models & Providers", Icons.Default.Psychology),
+    SettingsCategoryDef("api_vault", "API Keys & Vault", Icons.Default.VpnKey),
+    SettingsCategoryDef("voice_audio", "Voice & Audio", Icons.Default.Mic),
+    SettingsCategoryDef("mobile_control", "Mobile Control", Icons.Default.PhoneAndroid),
+    SettingsCategoryDef("agents_teams", "Agents & Teams", Icons.Default.Groups),
+    SettingsCategoryDef("skills_permissions", "Skills & Permissions", Icons.Default.Extension),
+    SettingsCategoryDef("memory_personalization", "Memory & Personalization", Icons.Default.Memory),
+    SettingsCategoryDef("automations_schedules", "Automations & Schedules", Icons.Default.Schedule),
+    SettingsCategoryDef("integrations", "Integrations", Icons.Default.Power),
+    SettingsCategoryDef("workspace_files", "Workspace & Files", Icons.Default.Folder),
+    SettingsCategoryDef("security_privacy", "Security & Privacy", Icons.Default.Security),
+    SettingsCategoryDef("notifications", "Notifications", Icons.Default.Notifications),
+    SettingsCategoryDef("backup_restore", "Backup & Restore", Icons.Default.Backup),
+    SettingsCategoryDef("diagnostics_about", "Diagnostics & About", Icons.Default.Info)
+)
+
+object SettingsCategoryRegistry {
+    fun getCategory(id: String?): SettingsCategoryDef? =
+        settingsCategories15.firstOrNull { it.id == id }
+}
+
+@Composable
+fun StrictSettingsNavGraph(
+    onExitSettings: () -> Unit,
+    renderCategoryDetail: @Composable (categoryId: String) -> Unit
+) {
+    val nav = rememberNavController()
+    NavHost(navController = nav, startDestination = "settings_home") {
+
+        // 1. صرف 15 کیٹیگریز کی لسٹ — کوئی nested All Settings نہیں
+        composable("settings_home") {
+            Scaffold(
+                topBar = {
+                    TopAppBar(
+                        title = { Text("Settings") },
+                        navigationIcon = {
+                            IconButton(onClick = onExitSettings) {
+                                Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                            }
+                        }
+                    )
+                }
+            ) { padding ->
+                LazyColumn(Modifier.fillMaxSize().padding(padding)) {
+                    items(settingsCategories15, key = { it.id }) { cat ->
+                        ListItem(
+                            leadingContent = { Icon(cat.icon, null, tint = MaterialTheme.colorScheme.primary) },
+                            headlineContent = { Text(cat.titleEn) },
+                            trailingContent = { Icon(Icons.Default.ChevronRight, null) },
+                            modifier = Modifier.clickable {
+                                // launchSingleTop + صرف مخصوص کیٹیگری کھلے گی
+                                nav.navigate("settings_detail/${cat.id}") {
+                                    launchSingleTop = true
+                                }
+                            }
+                        )
+                        HorizontalDivider()
+                    }
+                }
+            }
+        }
+
+        // 2. مخصوص کیٹیگری — صرف فلٹرڈ آئٹمز، دوبارہ 15-list نہیں
+        composable(
+            route = "settings_detail/{categoryId}",
+            arguments = listOf(navArgument("categoryId") { type = NavType.StringType })
+        ) { entry ->
+            val categoryId = entry.arguments?.getString("categoryId")
+            val category = SettingsCategoryRegistry.getCategory(categoryId)
+            if (category == null) {
+                LaunchedEffect(Unit) { nav.popBackStack() }
+            } else {
+                Scaffold(
+                    topBar = {
+                        TopAppBar(
+                            title = { Text(category.titleEn) },
+                            navigationIcon = {
+                                IconButton(onClick = { nav.popBackStack() }) {
+                                    Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                                }
+                            }
+                        )
+                    }
+                ) { padding ->
+                    // ⚠️ صرف اسی کیٹیگری کے آئٹمز رینڈر ہوں گے
+                    Box(Modifier.fillMaxSize().padding(padding)) {
+                        renderCategoryDetail(category.id)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// >>>>>>>>>> CHANGE_START: PluginCatalogAudit (curates Plugin Store, removes core/settings items) >>>>>>>>>>
+package com.salik.agent.feature.plugins
+
+data class PluginDefinition(
+    val id: String,
+    val title: String,
+    val description: String,
+    val category: String, // "Productivity", "Communication", "Lifestyle", "News", "Finance"
+    val route: String,
+    val iconBadge: String,
+    val isCoreOrSetting: Boolean = false // true = Plugin Store سے ہٹا دیں
+)
+
+object PluginCatalogAudit {
+
+    // صرف یہی اصل Plugins ہیں جو Store میں دکھیں گے
+    val storePlugins: List<PluginDefinition> = listOf(
+        PluginDefinition("mail_connector", "Mail connector", "Inbox triage & approval reply.", "Communication", "plugin/mail", "MAIL"),
+        PluginDefinition("calendar", "Calendar", "Events, legend & SMS auto-sync.", "Productivity", "plugin/calendar", "CAL"),
+        PluginDefinition("daily_tasks", "Daily tasks", "7-day planner & checklists.", "Productivity", "plugin/tasks", "TASK"),
+        PluginDefinition("voice_notes", "Voice Notes", "Record, play, transcribe & Ask AI.", "Productivity", "plugin/voice_notes", "MIC"),
+        PluginDefinition("travel_plans", "Travel plans", "Trip itineraries & checklists.", "Lifestyle", "plugin/travel", "MAP"),
+        PluginDefinition("custom_news", "Custom News", "Scheduled topic briefings.", "News", "plugin/news", "NEWS"),
+        PluginDefinition("sports_updates", "Sports updates", "Match alerts & scores feed.", "News", "plugin/sports", "SPORT"),
+        PluginDefinition("artist_updates", "Artist updates", "Releases & fan news feed.", "News", "plugin/artist", "MUSIC"),
+        PluginDefinition("daily_briefing", "Daily Briefing", "Scheduled web search digests.", "News", "plugin/briefing", "BELL"),
+        PluginDefinition("private_finance", "Private Finance", "Local SMS income/expense tracker (INR).", "Finance", "plugin/finance", "LOCK"),
+        PluginDefinition("web_search", "Web Search", "Keyless DuckDuckGo search add-on.", "Productivity", "plugin/web_search", "GLOBE"),
+        PluginDefinition("skill_catalog", "Skill Catalog", "Curated SKILL.md store.", "Productivity", "plugin/skills", "SPARK"),
+        PluginDefinition("info_inbox", "Info Inbox", "Opt-in notifications hub.", "Productivity", "plugin/info_inbox", "INBOX")
+    )
+
+    // یہ چیزیں غلطی سے Plugin Store میں تھیں — انہیں ہٹا دیا گیا (Settings/Core میں جائیں گی)
+    val removedFromStoreBecauseCoreOrSettings: List<String> = listOf(
+        "Telegram Bot / BotFather", // Settings → Integrations
+        "Gemini Live",              // Built-in Voice & Audio
+        "System Dashboard",         // Settings / Quick Settings
+        "Agent Tasks",              // Core Task Center
+        "AI Services",              // Settings → AI Models & Providers
+        "Tool Controls",            // Settings → Tool Management / Security
+        "Local Backup"              // Settings → Backup & Restore
+    )
+}
+
+// >>>>>>>>>> CHANGE_START: PluginStoreScreen (real plugins only + dedicated routing) >>>>>>>>>>
+package com.salik.agent.feature.plugins
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun CuratedPluginStoreScreen(
+    savedIds: Set<String>,
+    enabledIds: Set<String>,
+    onToggleSave: (PluginDefinition) -> Unit,
+    onOpenPlugin: (PluginDefinition) -> Unit
+) {
+    var filter by remember { mutableStateOf("All") }
+    val filters = listOf("All", "Favorites", "Productivity", "Communication", "Lifestyle", "News", "Finance")
+
+    val list = PluginCatalogAudit.storePlugins.filter { p ->
+        when (filter) {
+            "All" -> true
+            "Favorites" -> p.id in savedIds
+            else -> p.category.equals(filter, true)
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            filters.forEach { f ->
+                FilterChip(
+                    selected = filter == f,
+                    onClick = { filter = f },
+                    label = { Text(f) }
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            items(list, key = { it.id }) { plugin ->
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    modifier = Modifier.clickable { onOpenPlugin(plugin) } // ❌ Settings نہیں، اپنی اسکرین کھلے گی
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text("${plugin.iconBadge} · ${plugin.category}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF7C6CFF))
+                        Spacer(Modifier.height(4.dp))
+                        Text(plugin.title, style = MaterialTheme.typography.titleMedium)
+                        Text(plugin.description, style = MaterialTheme.typography.bodySmall, color = Color.Gray, maxLines = 3)
+                        Spacer(Modifier.height(10.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(if (plugin.id in enabledIds) "Enabled" else "Free",
+                                color = if (plugin.id in enabledIds) Color(0xFF16A34A) else Color(0xFF16A34A))
+                            TextButton(onClick = { onToggleSave(plugin) }) {
+                                Text(if (plugin.id in savedIds) "★ Saved" else "Save", color = Color(0xFF7C6CFF))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// >>>>>>>>>> CHANGE_START: WhatICanDoScreen (▶ executes template, never opens Settings) >>>>>>>>>>
+package com.salik.agent.feature.templates
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+
+data class AgentTemplate(
+    val id: String,
+    val category: String,
+    val title: String,
+    val description: String,
+    val promptCommand: String
+)
+
+val curatedTemplates = listOf(
+    AgentTemplate("t1", "News & Research", "Catch up on a topic", "Verified updates with duplicate stories merged.", "آج کی اہم خبریں تلاش کر کے خلاصہ دو"),
+    AgentTemplate("t2", "News & Research", "Build my daily news briefing", "5 concise top stories tailored to your interests.", "میری ڈیلی نیوز بریفنگ بناؤ (5 اہم خبریں)"),
+    AgentTemplate("t3", "Communication", "Sort my new emails", "Group into reply, action, awaiting.", "میرے نئے ای میلز کو Reply / Action / Awaiting میں تقسیم کرو"),
+    AgentTemplate("t4", "Communication", "Draft an email reply", "Draft from full thread.", "اس ای میل کا مختصر جواب ڈرافٹ کرو"),
+    AgentTemplate("t5", "Communication", "Write a polite message", "Clear Urdu, Hindi, or English message.", "ایک شائستہ میسج لکھو"),
+    AgentTemplate("t6", "Schedule & Notes", "Show me my upcoming events", "Chronological view.", "میرے آنے والے کیلنڈر ایونٹس دکھاؤ"),
+    AgentTemplate("t7", "Schedule & Notes", "Add an event to my calendar", "Checks conflicts before saving.", "کل شام 5 بجے کیلنڈر میں ایونٹ شامل کرو"),
+    AgentTemplate("t8", "Schedule & Notes", "Organize my day around priorities", "Time-block top tasks.", "میرے آج کے کاموں کو ترتیب سے شیڈول کرو"),
+    AgentTemplate("t9", "Nutrition & Exercise", "Make me a workout plan", "Plan workouts and rest.", "میرے لیے 7 دن کا ورزش پلان بناؤ"),
+    AgentTemplate("t10", "Nutrition & Exercise", "Plan simple balanced meals", "Everyday local Indian meals.", "میرے لیے سادہ متوازن انڈین کھانے کا پلان بناؤ"),
+    AgentTemplate("t11", "Phone Management", "Check my phone's status", "Evidence-based review of battery/storage.", "میرے فون کی بیٹری اور اسٹوریج اسٹیٹس چیک کرو"),
+    AgentTemplate("t12", "Phone Management", "Turn on Do Not Disturb", "Uses existing call exceptions.", "فون پر Do Not Disturb آن کرو"),
+    AgentTemplate("t13", "Phone Management", "Find ways to save battery", "Check power drain factors.", "بیٹری بچانے کے طریقے تجویز کرو"),
+    AgentTemplate("t14", "Lifestyle & Shopping", "Make me a travel checklist", "Use weather and itinerary.", "میرے سفر کے لیے چییک لسٹ بناؤ"),
+    AgentTemplate("t15", "Lifestyle & Shopping", "Compare products before buying", "Weigh features, durability, value.", "یہ دو پروڈکٹس موازنہ کرو"),
+    AgentTemplate("t16", "Floating Window", "Help me understand this page", "Summarize current screen.", "موجودہ اسکرین کا خلاصہ دو")
+)
+
+@Composable
+fun WhatICanDoScreen(
+    favoriteIds: Set<String>,
+    onToggleFavorite: (AgentTemplate) -> Unit,
+    onRunTemplate: (AgentTemplate) -> Unit // ▶ دبانے پر ایجنٹ/چیٹ میں کمانڈ جائے گی، Settings نہیں
+) {
+    var selectedCategory by remember { mutableStateOf("All") }
+
+    LazyColumn(
+        Modifier.fillMaxSize().padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("All", "Favorites", "News & Research", "Communication", "Schedule & Notes", "Phone Management").forEach { cat ->
+                    FilterChip(
+                        selected = selectedCategory == cat,
+                        onClick = { selectedCategory = cat },
+                        label = { Text(cat) }
+                    )
+                }
+            }
+        }
+
+        val groups = curatedTemplates
+            .filter {
+                (selectedCategory == "All" || it.category == selectedCategory) &&
+                (selectedCategory != "Favorites" || it.id in favoriteIds)
+            }
+            .groupBy { it.category }
+
+        groups.forEach { (cat, items) ->
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(cat, style = MaterialTheme.typography.titleMedium)
+                    Text("${items.size} templates", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                }
+            }
+            items(items, key = { it.id }) { tpl ->
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tpl.title, style = MaterialTheme.typography.titleSmall)
+                            Text(tpl.description, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                            Text("کمانڈ: ${tpl.promptCommand}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF7C6CFF))
+                        }
+                        IconButton(onClick = { onToggleFavorite(tpl) }) {
+                            Icon(
+                                if (tpl.id in favoriteIds) Icons.Default.Star else Icons.Default.StarBorder,
+                                contentDescription = "Favorite",
+                                tint = if (tpl.id in favoriteIds) Color(0xFFF59E0B) else Color.Gray
+                            )
+                        }
+                        // ▶ بٹن: فوراً ایجنٹ/چیٹ میں کمانڈ بھیجے گا — Settings نہیں کھلے گی
+                        IconButton(
+                            onClick = { onRunTemplate(tpl) },
+                            modifier = Modifier
+                                .size(42.dp)
+                                .background(Color(0xFF0F172A), CircleShape)
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = "Run", tint = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// >>>>>>>>>> CHANGE_START: PluginScreens (VoiceNotes, Calendar with SMS auto-sync, PrivateFinance, InfoInbox) >>>>>>>>>>
+package com.salik.agent.feature.plugins
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import java.text.SimpleDateFormat
+import java.util.*
+
+// ---------- 1) VOICE NOTES PLUGIN ----------
+data class VoiceNoteUi(
+    val id: String,
+    val title: String,
+    val durationSec: Int,
+    val createdAt: Long,
+    val collection: String?,
+    val transcript: String?
+)
+
+@Composable
+fun VoiceNotesPluginScreen(
+    notes: List<VoiceNoteUi>,
+    isRecording: Boolean,
+    onStartRecord: () -> Unit,
+    onStopRecord: () -> Unit,
+    onTranscribe: (VoiceNoteUi) -> Unit,
+    onSummarize: (VoiceNoteUi) -> Unit,
+    onDelete: (VoiceNoteUi) -> Unit
+) {
+    var tab by remember { mutableStateOf(0) } // 0 Recordings, 1 Collections
+    var selected by remember { mutableStateOf<VoiceNoteUi?>(null) }
+
+    Column(Modifier.fillMaxSize().padding(12.dp)) {
+        TabRow(selectedTabIndex = tab, containerColor = Color.White) {
+            Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Recordings") })
+            Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Collections") })
+        }
+        Spacer(Modifier.height(10.dp))
+
+        if (notes.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text("No voice notes yet. نیچے New Recording دبائیں۔", color = Color.Gray)
+            }
+        } else {
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(notes, key = { it.id }) { n ->
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        shape = RoundedCornerShape(14.dp),
+                        onClick = { selected = n }
+                    ) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(n.title, style = MaterialTheme.typography.titleSmall)
+                            Text("${n.durationSec}s · ${formatTime(n.createdAt)}", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                            n.transcript?.let {
+                                Spacer(Modifier.height(4.dp))
+                                Text(it.take(120), style = MaterialTheme.typography.bodySmall)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { onTranscribe(n) }) { Text("Transcribe") }
+                                TextButton(onClick = { onSummarize(n) }) { Text("Summarize (AI)") }
+                                TextButton(onClick = { onDelete(n) }) { Text("Delete", color = Color.Red) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                onClick = { if (isRecording) onStopRecord() else onStartRecord() },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(24.dp)
+            ) { Text(if (isRecording) "Stop Recording" else "New Recording") }
+            Button(
+                onClick = { selected?.let { onSummarize(it) } },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(24.dp)
+            ) { Text("Ask FoneClaw") }
+        }
+    }
+}
+
+private fun formatTime(ts: Long): String =
+    SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(ts))
+
+// ---------- 2) CALENDAR PLUGIN (with SMS Auto-Sync) ----------
+data class CalendarEventUi(
+    val id: String,
+    val title: String,
+    val dateIso: String,
+    val category: String,
+    val source: String, // MANUAL, SMS_TRAVEL, SMS_BILL, TASK
+    val pnrOrAmount: String? = null
+)
+
+@Composable
+fun CalendarPluginScreen(
+    events: List<CalendarEventUi>,
+    selectedDateIso: String,
+    onSelectDate: (String) -> Unit,
+    onAddEvent: (title: String, dateIso: String, category: String) -> Unit
+) {
+    var showAdd by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize().padding(12.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Calendar (SMS Auto-Sync ON)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Button(onClick = { showAdd = true }, shape = RoundedCornerShape(16.dp)) {
+                Text("+ Add event")
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        // Legend
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            listOf("Work" to Color(0xFFFF6B6B), "Personal" to Color(0xFF06B6D4), "Family" to Color(0xFFF59E0B), "Travel" to Color(0xFF2563EB), "Bill" to Color(0xFFDC2626)).forEach { (label, color) ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).background(color, RoundedCornerShape(4.dp)))
+                    Spacer(Modifier.width(4.dp))
+                    Text(label, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        Text("Selected: $selectedDateIso", style = MaterialTheme.typography.labelMedium, color = Color(0xFF7C6CFF))
+
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(events, key = { it.id }) { ev ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    shape = RoundedCornerShape(14.dp),
+                    onClick = { onSelectDate(ev.dateIso) }
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(ev.title, style = MaterialTheme.typography.titleSmall)
+                            Text(ev.category, style = MaterialTheme.typography.labelSmall, color = Color(0xFF7C6CFF))
+                        }
+                        Text("تاریخ: ${ev.dateIso} · ذریعہ: ${ev.source}", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                        ev.pnrOrAmount?.let {
+                            Text("تفصیل: $it", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAdd) {
+        var title by remember { mutableStateOf("") }
+        var date by remember { mutableStateOf(selectedDateIso) }
+        AlertDialog(
+            onDismissRequest = { showAdd = false },
+            title = { Text("Add Calendar Event") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("عنوان") })
+                    OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("تاریخ (YYYY-MM-DD)") })
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (title.isNotBlank()) {
+                        onAddEvent(title, date, "Personal")
+                        showAdd = false
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showAdd = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+// >>>>>>>>>> CHANGE_START: SmsToCalendarBridge (auto-injects Travel/Bill SMS into Calendar) >>>>>>>>>>
+package com.salik.agent.feature.sms
+
+import com.salik.agent.data.local.dao.SmsDao
+import com.salik.agent.data.local.entity.SmsMessageEntity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+data class CalendarAutoEvent(
+    val id: String,
+    val title: String,
+    val dateIso: String,
+    val category: String, // Travel / Bill
+    val source: String,   // SMS_TRAVEL / SMS_BILL
+    val smsId: String,
+    val detail: String
+)
+
+class SmsToCalendarBridge(private val smsDao: SmsDao) {
+
+    private val memoryCache = mutableListOf<CalendarAutoEvent>()
+
+    /**
+     * تمام Travel اور Bill ریمائنڈر SMS کو Calendar ایونٹس میں تبدیل کرتا ہے۔
+     * ایک ہی SMS / PNR / Bill دوبارہ ڈپلیکیٹ نہیں ہوگا۔
+     */
+    suspend fun syncSmsToCalendar(): List<CalendarAutoEvent> = withContext(Dispatchers.IO) {
+        val all = mutableListOf<SmsMessageEntity>()
+        // اگر DAO میں synchronous getter نہ ہو تو observeAll().first() استعمال کریں
+        // یہاں فرض کیا گیا ہے کہ آپ allOnce() یا first() استعمال کر رہے ہیں
+        // all.addAll(smsDao.observeAll().first())
+
+        val generated = mutableListOf<CalendarAutoEvent>()
+        all.forEach { sms ->
+            when (sms.category) {
+                "TRAVEL" -> {
+                    val date = sms.departureDatetime ?: sms.checkinDatetime ?: return@forEach
+                    val uniqueKey = "${sms.id}_TRAVEL"
+                    if (memoryCache.none { it.id == uniqueKey }) {
+                        val trip = listOfNotNull(sms.travelFrom, sms.travelTo).joinToString(" → ")
+                        val detail = buildString {
+                            if (trip.isNotBlank()) append("سفر: $trip ")
+                            sms.pnrOrTicket?.let { append("PNR: $it ") }
+                            sms.travelProvider?.let { append("($it)") }
+                        }
+                        val ev = CalendarAutoEvent(
+                            id = uniqueKey,
+                            title = "سفر: ${sms.travelProvider ?: "Ticket"} ${sms.pnrOrTicket.orEmpty()}",
+                            dateIso = date.take(10),
+                            category = "Travel",
+                            source = "SMS_TRAVEL",
+                            smsId = sms.id,
+                            detail = detail.trim()
+                        )
+                        memoryCache.add(ev)
+                        generated.add(ev)
+                    }
+                }
+                "BILL_REMINDER" -> {
+                    val due = sms.billDueDate ?: return@forEach
+                    val uniqueKey = "${sms.id}_BILL"
+                    if (memoryCache.none { it.id == uniqueKey }) {
+                        val ev = CalendarAutoEvent(
+                            id = uniqueKey,
+                            title = "بل واجب الادا: ${sms.billerName ?: sms.sender}",
+                            dateIso = due.take(10),
+                            category = "Bill",
+                            source = "SMS_BILL",
+                            smsId = sms.id,
+                            detail = "رقم: ₹${sms.amount ?: 0} · ${sms.summaryEn ?: sms.summaryUr.orEmpty()}"
+                        )
+                        memoryCache.add(ev)
+                        generated.add(ev)
+                    }
+                }
+            }
+        }
+        generated
+    }
+
+    fun currentAutoEvents(): List<CalendarAutoEvent> = memoryCache.toList()
+}
+
+// ---------- 3) PRIVATE FINANCE PLUGIN (INR SMS Finance) ----------
+data class FinanceEntryUi(
+    val id: String,
+    val amountInr: Double,
+    val type: String, // DEBIT / CREDIT
+    val bankOrMerchant: String,
+    val timestamp: Long
+)
+
+@Composable
+fun PrivateFinancePluginScreen(
+    entries: List<FinanceEntryUi>,
+    monthlySpendInr: Double,
+    monthlyIncomeInr: Double
+) {
+    Column(Modifier.fillMaxSize().padding(12.dp)) {
+        Text("Private Finance (Local SMS · INR)", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Card(Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("اس ماہ خرچ", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                    Text("₹${monthlySpendInr.toInt()}", style = MaterialTheme.typography.titleMedium)
+                }
+            }
+            Card(Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("اس ماہ آمدنی", style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                    Text("₹${monthlyIncomeInr.toInt()}", style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(entries, key = { it.id }) { e ->
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Row(Modifier.padding(12.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text(e.bankOrMerchant, style = MaterialTheme.typography.titleSmall)
+                            Text(if (e.type == "CREDIT") "آمدنی" else "خرچ", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                        }
+                        Text(
+                            "${if (e.type == "CREDIT") "+" else "-"}₹${e.amountInr.toInt()}",
+                            color = if (e.type == "CREDIT") Color(0xFF16A34A) else Color(0xFFDC2626)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------- 4) INFO INBOX PLUGIN (dedicated screen, never Settings) ----------
+data class InfoInboxCategory(val id: String, val title: String, val enabled: Boolean, val example: String)
+
+@Composable
+fun InfoInboxPluginScreen(
+    categories: List<InfoInboxCategory>,
+    onToggleCategory: (InfoInboxCategory, Boolean) -> Unit
+) {
+    Column(Modifier.fillMaxSize().padding(12.dp)) {
+        Text("Info Inbox — Opt-in Notification Hub", style = MaterialTheme.typography.titleMedium)
+        Text("یہاں سے چنیں کہ کن اطلاعات کے نوٹیفکیشن چاہیے۔ یہ Settings نہیں بلکہ اپنا الگ Plugin Hub ہے۔", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+        Spacer(Modifier.height(10.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(categories, key = { it.id }) { cat ->
+                Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                    Row(Modifier.padding(12.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(cat.title, style = MaterialTheme.typography.titleSmall)
+                            Text(cat.example, style = MaterialTheme.typography.bodySmall, color = Color.Gray)
+                        }
+                        Switch(checked = cat.enabled, onCheckedChange = { onToggleCategory(cat, it) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+// >>>>>>>>>> CHANGE_END <<<<<<<<<<
+
+// [DO NOT TOUCH] باقی آپ کا پرانا کوڈ یہاں سے نیچے ویسے ہی رہے گا۔
+
+# ==============================================================================
+# ==================== 3) CODE END =============================================
+# ==============================================================================

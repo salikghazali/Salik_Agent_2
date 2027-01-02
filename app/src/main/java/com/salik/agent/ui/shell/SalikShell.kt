@@ -216,18 +216,9 @@ fun SalikShell(
                             onToggleSaved = { id -> appGraph.fcPluginStore.togglePluginSaved(id) },
                             onOpenTarget = { target ->
                                 when (target) {
-                                    PluginTarget.LIVE -> navController.navigate(SalikDestination.LIVE.route)
                                     PluginTarget.AGENTS -> navController.navigate(SalikDestination.AGENTS.route)
-                                    PluginTarget.TASKS -> navController.navigate(SalikDestination.TASKS.route)
-                                    PluginTarget.SETTINGS -> navController.navigate(SalikDestination.SETTINGS.route)
-                                    PluginTarget.TOOLS -> navController.navigate(SalikDestination.TOOLS.route)
                                     PluginTarget.CHAT -> navigateTo(SalikDestination.CHAT)
                                     PluginTarget.FINANCE -> navController.navigate(SalikDestination.FINANCE.route)
-                                    PluginTarget.SERVICES -> navController.navigate(SalikDestination.SERVICES.route)
-                                    PluginTarget.DASHBOARD -> {
-                                        pendingDashboardSection = DashboardSection.TASK_CENTER
-                                        navController.navigate(SalikDestination.BLUEPRINT_DASHBOARD.route)
-                                    }
                                     PluginTarget.MAIL_CONNECTOR -> navController.navigate(SalikDestination.MAIL_CONNECTOR.route)
                                     PluginTarget.CALENDAR -> navController.navigate(SalikDestination.CALENDAR.route)
                                     PluginTarget.DAILY_TASKS -> navController.navigate(SalikDestination.DAILY_TASKS.route)
@@ -236,6 +227,7 @@ fun SalikShell(
                                     PluginTarget.CUSTOM_NEWS -> navController.navigate(SalikDestination.CUSTOM_NEWS.route)
                                     PluginTarget.SPORTS_UPDATES -> navController.navigate(SalikDestination.SPORTS_UPDATES.route)
                                     PluginTarget.ARTIST_UPDATES -> navController.navigate(SalikDestination.ARTIST_UPDATES.route)
+                                    PluginTarget.INFO_INBOX -> navController.navigate(SalikDestination.INFO_INBOX.route)
                                 }
                             }
                         )
@@ -645,6 +637,18 @@ fun SalikShell(
                             language = smsPrefs.language
                         )
                     }
+                    // >>>>>>>>>> CHANGE_START: Dedicated Info Inbox plugin route >>>>>>>>>>
+                    composable(SalikDestination.INFO_INBOX.route) {
+                        val inboxPrefs by appGraph.settingsRepository.preferencesFlow.collectAsStateWithLifecycle(
+                            com.salik.agent.data.model.UserPreferences()
+                        )
+                        com.salik.agent.feature.plugins.InfoInboxScreen(
+                            pluginStore = appGraph.fcPluginStore,
+                            language = inboxPrefs.language,
+                            onBack = safePopBack
+                        )
+                    }
+                    // <<<<<<<<<< CHANGE_END <<<<<<<<<<
                 }
 
                 // Floating Pill Navigation Bar matching Aurora Pro mockups

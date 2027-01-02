@@ -63,8 +63,6 @@ class ChatComposerClickTest {
                             onSend = { sendClicks++ },
                             onStop = {},
                             onOpenPlusSheet = { plusClicks++ },
-                            onAttachFile = { attachClicks++ },
-                            onAttachImage = { galleryClicks++ },
                             onRemoveAttachment = {},
                             onCycleSpeechLanguage = {},
                             onToggleAutoSend = {},
@@ -93,8 +91,6 @@ class ChatComposerClickTest {
         composeRule.waitForIdle()
 
         assertEquals(1, plusClicks)
-        assertEquals(0, attachClicks)
-        assertEquals(0, galleryClicks)
         assertEquals(1, micClicks)
         assertEquals(1, sendClicks)
     }
@@ -135,8 +131,6 @@ class ChatComposerClickTest {
                             onSend = {},
                             onStop = { stopClicks++ },
                             onOpenPlusSheet = { plusClicks++ },
-                            onAttachFile = { attachClicks++ },
-                            onAttachImage = { galleryClicks++ },
                             onRemoveAttachment = {},
                             onCycleSpeechLanguage = { langClicks++ },
                             onToggleAutoSend = { autoSendClicks++ },
@@ -169,8 +163,6 @@ class ChatComposerClickTest {
         composeRule.waitForIdle()
 
         assertEquals(1, plusClicks)
-        assertEquals(0, attachClicks)
-        assertEquals(0, galleryClicks)
         assertEquals(1, micClicks)
         assertEquals(1, stopClicks)
         assertEquals(1, settingsClicks)

@@ -75,8 +75,6 @@ internal fun AuroraComposerBar(
     onSend: () -> Unit,
     onStop: () -> Unit,
     onOpenPlusSheet: () -> Unit,
-    onAttachFile: () -> Unit,
-    onAttachImage: () -> Unit,
     onRemoveAttachment: (String) -> Unit,
     onCycleSpeechLanguage: () -> Unit,
     onToggleAutoSend: () -> Unit,

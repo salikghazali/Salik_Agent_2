@@ -981,8 +981,6 @@ fun ChatScreen(
                 onSend = viewModel::sendMessage,
                 onStop = viewModel::stopStreaming,
                 onOpenPlusSheet = { showPlusSheet = true },
-                onAttachFile = launchFilePicker,
-                onAttachImage = launchGallery,
                 onRemoveAttachment = viewModel::removeAttachment,
                 onCycleSpeechLanguage = {
                     val all = SpeechLanguage.entries

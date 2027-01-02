@@ -204,6 +204,12 @@ enum class SalikDestination(
         selectedIcon = Icons.Filled.Sms,
         unselectedIcon = Icons.Outlined.Sms,
         testTag = "nav_super_sms"
+    ),
+    INFO_INBOX(
+        route = "salik_info_inbox",
+        selectedIcon = Icons.Filled.GridView,
+        unselectedIcon = Icons.Outlined.GridView,
+        testTag = "nav_info_inbox"
     );
 
     fun label(strings: SalikStrings): String = when (this) {
@@ -235,6 +241,7 @@ enum class SalikDestination(
         MODEL_SELECTION -> "Offline Models"
         PERSONALITY -> "My Personality"
         SUPER_SMS -> "Super SMS"
+        INFO_INBOX -> "Info Inbox"
     }
 
     companion object {

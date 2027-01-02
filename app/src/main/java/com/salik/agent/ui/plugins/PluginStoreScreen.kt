@@ -23,7 +23,6 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.Explore
-import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MailOutline
@@ -35,8 +34,6 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SportsSoccer
-import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -74,10 +71,12 @@ import com.salik.agent.ui.theme.PastelPinkInk
 import com.salik.agent.ui.theme.PastelSkyBg
 import com.salik.agent.ui.theme.PastelSkyInk
 
+// >>>>>>>>>> CHANGE_START: Curated real plugins only + dedicated INFO_INBOX route >>>>>>>>>>
 enum class PluginTarget {
-    LIVE, AGENTS, TASKS, SETTINGS, TOOLS, CHAT, FINANCE, SERVICES,
-    DASHBOARD, MAIL_CONNECTOR, CALENDAR, DAILY_TASKS, VOICE_NOTES,
-    TRAVEL_PLANS, CUSTOM_NEWS, SPORTS_UPDATES, ARTIST_UPDATES
+    AGENTS, CHAT, FINANCE,
+    MAIL_CONNECTOR, CALENDAR, DAILY_TASKS, VOICE_NOTES,
+    TRAVEL_PLANS, CUSTOM_NEWS, SPORTS_UPDATES, ARTIST_UPDATES,
+    INFO_INBOX
 }
 
 data class PluginCatalogItem(
@@ -93,25 +92,18 @@ data class PluginCatalogItem(
 
 private val PluginItems = listOf(
     PluginCatalogItem("mail_connector", "Connectors", "Mail connector", "Inbox triage & approval reply.", Icons.Outlined.MailOutline, PastelSkyBg, PastelSkyInk, PluginTarget.MAIL_CONNECTOR),
-    PluginCatalogItem("calendar", "Productivity", "Calendar", "Events, legend & reminders.", Icons.Outlined.CalendarToday, PastelLavenderBg, PastelLavenderInk, PluginTarget.CALENDAR),
+    PluginCatalogItem("calendar", "Productivity", "Calendar", "Events, legend & SMS auto-sync.", Icons.Outlined.CalendarToday, PastelLavenderBg, PastelLavenderInk, PluginTarget.CALENDAR),
     PluginCatalogItem("daily_tasks", "Productivity", "Daily tasks", "7-day planner & checklists.", Icons.Outlined.CheckBox, PastelMintBg, PastelMintInk, PluginTarget.DAILY_TASKS),
     PluginCatalogItem("voice_notes", "Productivity", "Voice Notes", "Record, play & transcribe.", Icons.Outlined.Mic, PastelPinkBg, PastelPinkInk, PluginTarget.VOICE_NOTES),
     PluginCatalogItem("travel_plans", "Productivity", "Travel plans", "Trip itineraries & checklists.", Icons.Outlined.Explore, PastelSkyBg, PastelSkyInk, PluginTarget.TRAVEL_PLANS),
     PluginCatalogItem("custom_news", "News", "Custom News", "Scheduled topic briefings.", Icons.Outlined.Newspaper, PastelMintBg, PastelMintInk, PluginTarget.CUSTOM_NEWS),
     PluginCatalogItem("sports_updates", "Entertainment", "Sports updates", "Match alerts & scores feed.", Icons.Outlined.SportsSoccer, PastelAmberBg, PastelAmberInk, PluginTarget.SPORTS_UPDATES),
     PluginCatalogItem("artist_updates", "Entertainment", "Artist updates", "Releases & fan news feed.", Icons.Outlined.MusicNote, PastelPinkBg, PastelPinkInk, PluginTarget.ARTIST_UPDATES),
-    PluginCatalogItem("system_dashboard", "Safety", "System Dashboard", "Task Center & live traces.", Icons.Outlined.Shield, PastelLavenderBg, PastelLavenderInk, PluginTarget.DASHBOARD),
-    PluginCatalogItem("todo_center", "Productivity", "Agent Tasks", "Autonomous task queue.", Icons.Outlined.CheckBox, PastelMintBg, PastelMintInk, PluginTarget.TASKS),
-    PluginCatalogItem("info_inbox", "Connectors", "Info Inbox", "Opt-in notifications hub.", Icons.Outlined.Inbox, PastelAmberBg, PastelAmberInk, PluginTarget.SETTINGS),
-    PluginCatalogItem("telegram_sync", "Connectors", "Telegram Bot", "BotFather 10-min pair.", Icons.AutoMirrored.Outlined.Send, PastelSkyBg, PastelSkyInk, PluginTarget.SETTINGS),
+    PluginCatalogItem("alerts", "News", "Daily Briefing", "Scheduled web updates.", Icons.Outlined.Notifications, PastelMintBg, PastelMintInk, PluginTarget.CUSTOM_NEWS),
+    PluginCatalogItem("private_finance", "Finance", "Private Finance", "Local SMS income/expense (INR).", Icons.Outlined.Lock, PastelMintBg, PastelMintInk, PluginTarget.FINANCE),
     PluginCatalogItem("web_search", "News", "Web Search", "Keyless DuckDuckGo.", Icons.Outlined.Public, PastelMintBg, PastelMintInk, PluginTarget.CHAT),
     PluginCatalogItem("skill_catalog", "Productivity", "Skill Catalog", "Curated SKILL.md store.", Icons.Outlined.AutoAwesome, PastelLavenderBg, PastelLavenderInk, PluginTarget.AGENTS),
-    PluginCatalogItem("safety_tools", "Safety", "Tool Controls", "R0-R5 risk policy hub.", Icons.Outlined.Shield, PastelSkyBg, PastelSkyInk, PluginTarget.TOOLS),
-    PluginCatalogItem("live_voice", "Connectors", "Gemini Live", "Full-duplex voice chat.", Icons.Outlined.GraphicEq, PastelPinkBg, PastelPinkInk, PluginTarget.LIVE),
-    PluginCatalogItem("enc_backup", "Safety", "Local Backup", "AES-256-GCM export.", Icons.Outlined.Lock, PastelAmberBg, PastelAmberInk, PluginTarget.SETTINGS),
-    PluginCatalogItem("private_finance", "Safety", "Private Finance", "Local SMS income/expense.", Icons.Outlined.Lock, PastelMintBg, PastelMintInk, PluginTarget.FINANCE),
-    PluginCatalogItem("ai_services", "Connectors", "AI Services", "18 providers & failover.", Icons.Outlined.AutoAwesome, PastelLavenderBg, PastelLavenderInk, PluginTarget.SERVICES),
-    PluginCatalogItem("alerts", "News", "Daily Briefing", "Scheduled web updates.", Icons.Outlined.Notifications, PastelMintBg, PastelMintInk, PluginTarget.CUSTOM_NEWS)
+    PluginCatalogItem("info_inbox", "Connectors", "Info Inbox", "Opt-in notifications hub.", Icons.Outlined.Inbox, PastelAmberBg, PastelAmberInk, PluginTarget.INFO_INBOX)
 )
 
 @Composable
@@ -121,7 +113,8 @@ fun PluginStoreScreen(
     onOpenTarget: (PluginTarget) -> Unit
 ) {
     val glass = LocalGlassTokens.current
-    val categories = listOf("All", "Favorites", "Productivity", "Connectors", "News", "Entertainment", "Safety")
+    val categories = listOf("All", "Favorites", "Productivity", "Connectors", "News", "Entertainment", "Finance")
+// <<<<<<<<<< CHANGE_END <<<<<<<<<<
     var selectedCategory by remember { mutableStateOf("All") }
     val localSavedIds = remember { mutableStateListOf("voice_notes", "travel_plans", "web_search") }
     val activeSavedIds: Set<String> = persistedSavedIds ?: localSavedIds.toSet()
@@ -173,7 +166,7 @@ fun PluginStoreScreen(
                         }
                     }
                     Surface(
-                        onClick = { onOpenTarget(PluginTarget.SETTINGS) },
+                        onClick = { onOpenTarget(PluginTarget.INFO_INBOX) },
                         shape = CircleShape,
                         color = glass.cardFill,
                         shadowElevation = if (glass.isDark) 0.dp else 3.dp,
@@ -253,7 +246,7 @@ fun PluginStoreScreen(
                                 )
                             }
                             Surface(
-                                onClick = { onOpenTarget(PluginTarget.SETTINGS) },
+                                onClick = { onOpenTarget(PluginTarget.CUSTOM_NEWS) },
                                 shape = CircleShape,
                                 color = glass.ctaFill,
                                 modifier = Modifier.size(48.dp)

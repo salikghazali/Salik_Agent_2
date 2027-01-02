@@ -127,17 +127,13 @@ fun HomeDashboardScreen(
     onRunVoicePrompt: (String) -> Unit = { onOpenChat() }
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val appGraph = (context.applicationContext as SalikApp).appGraph
     val strings = LocalSalikStrings.current
     val glass = LocalGlassTokens.current
     val prefs by appGraph.settingsRepository.preferencesFlow.collectAsStateWithLifecycle(UserPreferences())
     val vault by appGraph.keyVaultRepository.vaultFlow.collectAsStateWithLifecycle(VaultSnapshot())
-    val tgState by appGraph.telegramBridge.state.collectAsStateWithLifecycle()
-    val hasAccessibility by SalikAccessibilityService.isConnected.collectAsStateWithLifecycle()
     val tasks by appGraph.agentRepository.tasksFlow.collectAsStateWithLifecycle(emptyList())
     val pendingApprovals by appGraph.agentRepository.pendingApprovalsFlow.collectAsStateWithLifecycle(emptyList())
-    val enabledHomeWidgets by appGraph.homeWidgetPreferences.enabledWidgets.collectAsStateWithLifecycle(emptySet())
     val syncState by appGraph.settingsSyncValidator.stateFlow.collectAsStateWithLifecycle(
         com.salik.agent.feature.settings.SettingsSyncState()
     )
@@ -146,36 +142,11 @@ fun HomeDashboardScreen(
     val moodColor = LocalSalikMoodColor.current
     val lookTracker = remember { SalikPointerTracker() }
 
-    var batteryPercent by remember(context) { mutableStateOf(readBatteryPercentage(context)) }
-    var hasOverlay by remember(context) { mutableStateOf(canDrawOverlaysSafe(context)) }
-    var hasMic by remember(context) { mutableStateOf(hasMicPermission(context)) }
-    var hasNotif by remember(context) { mutableStateOf(hasNotificationPermission(context)) }
-    var lastCheckedAtMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-
-    DisposableEffect(lifecycleOwner, context) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                batteryPercent = readBatteryPercentage(context)
-                hasOverlay = canDrawOverlaysSafe(context)
-                hasMic = hasMicPermission(context)
-                hasNotif = hasNotificationPermission(context)
-                lastCheckedAtMs = System.currentTimeMillis()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    val toolCount = remember(appGraph) { appGraph.toolRegistry.listAll().size }
-    val servicesCount = remember { ServicesCatalog.allProviders.size }
     val hasKey = vault.activeGeminiKeyCount > 0 || (prefs.openAiEnabled && vault.hasOpenAiKey)
     val activeTasks = remember(tasks) {
         tasks.filter {
             it.status == TaskStatus.RUNNING.name || it.status == TaskStatus.WAITING_APPROVAL.name
         }
-    }
-    val checkedTimeText = remember(lastCheckedAtMs) {
-        DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(lastCheckedAtMs))
     }
 
     val initials = remember(prefs.assistantName) {
@@ -581,55 +552,6 @@ fun HomeDashboardScreen(
 }
 
 @Composable
-internal fun SetupSignalChip(
-    label: String,
-    statusText: String,
-    isReady: Boolean,
-    isUnavailable: Boolean = false,
-    testTag: String
-) {
-    val bgColor = when {
-        isUnavailable -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
-        isReady -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
-        else -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.68f)
-    }
-    val dotColor = when {
-        isUnavailable -> MaterialTheme.colorScheme.onSurfaceVariant
-        isReady -> PastelMintInk
-        else -> MaterialTheme.colorScheme.error
-    }
-    val textColor = when {
-        isUnavailable -> MaterialTheme.colorScheme.onSurfaceVariant
-        isReady -> MaterialTheme.colorScheme.onSecondaryContainer
-        else -> MaterialTheme.colorScheme.onErrorContainer
-    }
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = bgColor,
-        modifier = Modifier.testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .background(dotColor, CircleShape)
-            )
-            Text(
-                text = "$label · $statusText",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                color = textColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
 internal fun ActiveTaskBannerCard(
     activeTasks: List<AgentTaskEntity>,
     strings: SalikStrings,
@@ -766,195 +688,12 @@ internal fun ApprovalsWaitingBannerCard(
         }
     }
 }
-
-@Composable
-private fun PastelStatTile(
-    title: String,
-    value: String,
-    unit: String,
-    icon: ImageVector,
-    bgColor: Color,
-    iconTint: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
-        color = bgColor
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .background(iconTint.copy(alpha = 0.14f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = iconTint,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = value,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1
-                )
-                if (unit.isNotEmpty()) {
-                    Text(
-                        text = unit,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 2.dp)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun RecentActivityLogsCard(
-    language: AppLanguage,
-    onOpenTasks: () -> Unit
-) {
-    val glass = LocalGlassTokens.current
-    val allEntries by com.salik.agent.core.logging.EncryptedLogExporter.entriesFlow.collectAsStateWithLifecycle()
-    val entries = remember(allEntries) { allEntries.asReversed().take(5) }
-    val timeFmt = remember { java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()) }
-
-    GlassCard(
-        cornerRadius = 24.dp,
-        contentPadding = PaddingValues(18.dp),
-        modifier = Modifier.fillMaxWidth().testTag("home_recent_activity_card")
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = when (language) {
-                        AppLanguage.URDU -> "حالیہ سرگرمیاں اور لاگز"
-                        AppLanguage.HINDI -> "हाल की गतिविधि लॉग"
-                        AppLanguage.ENGLISH -> "Recent Activity Logs"
-                    },
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Surface(
-                    onClick = onOpenTasks,
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (glass.isDark) Color(0xFF232C42) else PastelLavenderBg,
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("home_activity_view_all")
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = when (language) {
-                                AppLanguage.URDU -> "ٹاسکس"
-                                AppLanguage.HINDI -> "टास्क्स"
-                                AppLanguage.ENGLISH -> "View All"
-                            },
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = PastelLavenderInk
-                        )
-                    }
-                }
-            }
-
-            if (entries.isEmpty()) {
-                Text(
-                    text = when (language) {
-                        AppLanguage.URDU -> "ابھی تک کوئی حالیہ لاگ نہیں۔ ایجنٹ تیار ہے۔"
-                        AppLanguage.HINDI -> "अभी कोई हालिया लॉग नहीं है। एजेंट तैयार है।"
-                        AppLanguage.ENGLISH -> "No recent activity logged yet. Salik Agent is ready."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                entries.forEach { entry ->
-                    val badgeColor = when (entry.level.uppercase()) {
-                        "WARN", "ERROR" -> PastelPinkInk
-                        else -> PastelMintInk
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .background(badgeColor, CircleShape)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = entry.message,
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${entry.component} · ${timeFmt.format(java.util.Date(entry.timestampMs))}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 internal fun readBatteryPercentage(context: Context): Int? = runCatching {
     val intent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return null
     val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
     val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
     if (level >= 0 && scale > 0) ((level * 100f) / scale).toInt().coerceIn(0, 100) else null
 }.getOrNull()
-
-private fun canDrawOverlaysSafe(context: Context): Boolean = runCatching {
-    Settings.canDrawOverlays(context)
-}.getOrDefault(false)
-
-private fun hasMicPermission(context: Context): Boolean = runCatching {
-    ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==
-        PackageManager.PERMISSION_GRANTED
-}.getOrDefault(false)
-
-private fun hasNotificationPermission(context: Context): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-    runCatching {
-        ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
-    }.getOrDefault(false)
-} else {
-    true
-}
 
 internal val HOME_PLUGIN_ORDER = listOf(
     "custom_news",
