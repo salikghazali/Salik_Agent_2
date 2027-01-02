@@ -12,6 +12,7 @@ import com.salik.agent.data.local.dao.AuditDao
 import com.salik.agent.data.local.dao.BlueprintAuxDao
 import com.salik.agent.data.local.dao.EvidenceDao
 import com.salik.agent.data.local.dao.MemoryDao
+import com.salik.agent.data.local.dao.SmsDao
 import com.salik.agent.data.local.dao.TaskDao
 import com.salik.agent.data.local.entity.AgentEntity
 import com.salik.agent.data.local.entity.AgentRunEntity
@@ -28,6 +29,7 @@ import com.salik.agent.data.local.entity.EvidenceEntity
 import com.salik.agent.data.local.entity.MemoryEntity
 import com.salik.agent.data.local.entity.ProjectEntity
 import com.salik.agent.data.local.entity.SkillPermissionEntity
+import com.salik.agent.data.local.entity.SmsMessageEntity
 import com.salik.agent.data.local.entity.TaskEntity
 import com.salik.agent.data.local.entity.TaskStepEntity
 import com.salik.agent.data.local.entity.ToolExecutionEntity
@@ -79,9 +81,11 @@ import com.salik.agent.data.local.entity.WorkspaceFileEntity
         AuditEventEntity::class,
         UsageMetricEntity::class,
         // Additive Voice Command History entity (v8)
-        VoiceCommandHistoryEntity::class
+        VoiceCommandHistoryEntity::class,
+        // Additive Super SMS Intelligence entity (v9)
+        SmsMessageEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class SalikDatabase : RoomDatabase() {
@@ -90,6 +94,7 @@ abstract class SalikDatabase : RoomDatabase() {
     abstract fun workspaceDao(): WorkspaceDao
     abstract fun telegramDao(): TelegramDao
     abstract fun voiceCommandHistoryDao(): VoiceCommandHistoryDao
+    abstract fun smsDao(): SmsDao
 
     // Additive Full Blueprint DAOs (v7)
     abstract fun bpTaskDao(): TaskDao
@@ -359,7 +364,8 @@ abstract class SalikDatabase : RoomDatabase() {
                         MIGRATION_4_5,
                         MIGRATION_5_6,
                         MIGRATION_6_7,
-                        MIGRATION_7_8
+                        MIGRATION_7_8,
+                        MIGRATION_8_9
                     )
                     .build()
                     .also { instance = it }

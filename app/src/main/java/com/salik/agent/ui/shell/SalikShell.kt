@@ -146,6 +146,7 @@ fun SalikShell(
                             onOpenKeyVault = { navController.navigate(SalikDestination.KEY_VAULT.route) },
                             onOpenVoiceVisualizer = { navController.navigate(SalikDestination.VOICE_VISUALIZER.route) },
                             onOpenFinance = { navController.navigate(SalikDestination.FINANCE.route) },
+                            onOpenSuperSms = { navController.navigate(SalikDestination.SUPER_SMS.route) },
                             onOpenServices = { navController.navigate(SalikDestination.SERVICES.route) },
                             onOpenApprovals = { navController.navigate(SalikDestination.APPROVALS.route) },
                             onOpenDashboard = {
@@ -606,6 +607,23 @@ fun SalikShell(
                     }
                     composable(SalikDestination.FINANCE.route) {
                         com.salik.agent.ui.finance.FinanceDashboardScreen(
+                            onBack = safePopBack,
+                            onAskSalik = { prompt ->
+                                pendingChatPrompt = prompt
+                                navigateTo(SalikDestination.CHAT)
+                            }
+                        )
+                    }
+                    composable(SalikDestination.SUPER_SMS.route) {
+                        val vm: com.salik.agent.feature.sms.SuperSmsViewModel = viewModel(
+                            factory = com.salik.agent.feature.sms.SuperSmsViewModel.Factory(
+                                smsDao = appGraph.smsDao,
+                                processor = appGraph.smsProcessor,
+                                settingsStore = appGraph.smsSettingsStore
+                            )
+                        )
+                        com.salik.agent.feature.sms.SuperSmsScreen(
+                            viewModel = vm,
                             onBack = safePopBack,
                             onAskSalik = { prompt ->
                                 pendingChatPrompt = prompt

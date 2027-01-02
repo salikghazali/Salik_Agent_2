@@ -471,6 +471,9 @@ fun BlueprintSettingsHost(
                                         client = graph.zariaCloudWebhookClient,
                                         language = prefs.language
                                     )
+                                    SyncedSmsSettingsSection(
+                                        settingsStore = graph.smsSettingsStore
+                                    )
                                 }
                             }
 

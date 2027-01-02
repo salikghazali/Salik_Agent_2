@@ -9,6 +9,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Explore
@@ -17,6 +18,7 @@ import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.salik.agent.ui.i18n.SalikStrings
 
@@ -196,6 +198,12 @@ enum class SalikDestination(
         selectedIcon = Icons.Filled.SmartToy,
         unselectedIcon = Icons.Outlined.SmartToy,
         testTag = "nav_personality"
+    ),
+    SUPER_SMS(
+        route = "salik_super_sms",
+        selectedIcon = Icons.Filled.Sms,
+        unselectedIcon = Icons.Outlined.Sms,
+        testTag = "nav_super_sms"
     );
 
     fun label(strings: SalikStrings): String = when (this) {
@@ -226,6 +234,7 @@ enum class SalikDestination(
         ARTIST_UPDATES -> "Artist Updates"
         MODEL_SELECTION -> "Offline Models"
         PERSONALITY -> "My Personality"
+        SUPER_SMS -> "Super SMS"
     }
 
     companion object {

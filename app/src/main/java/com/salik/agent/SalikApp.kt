@@ -108,6 +108,49 @@ class AppGraph(val app: Application) {
     val zariaCloudWebhookClient: com.salik.agent.data.remote.ZariaCloudWebhookClient =
         com.salik.agent.data.remote.ZariaCloudWebhookClient()
 
+    val smsDao: com.salik.agent.data.local.dao.SmsDao = database.smsDao()
+
+    val smsSettingsStore: com.salik.agent.feature.sms.SmsSettingsStore by lazy {
+        com.salik.agent.feature.sms.SmsSettingsStore(app)
+    }
+
+    private val smsGeminiClient: com.salik.agent.data.remote.GeminiApiClient by lazy {
+        com.salik.agent.data.remote.GeminiApiClient()
+    }
+
+    val smsProcessor: com.salik.agent.feature.sms.SmsProcessor by lazy {
+        com.salik.agent.feature.sms.SmsProcessor(
+            context = app,
+            smsDao = smsDao,
+            reader = com.salik.agent.feature.sms.TelephonySmsReader(app),
+            parser = com.salik.agent.feature.sms.SmsParserEngine(
+                aiParser = { sender, body, timestamp ->
+                    val apiKey = getActiveGeminiApiKey() ?: return@SmsParserEngine null
+                    val payload = com.salik.agent.feature.sms.SmsAiPromptBuilder.buildUserPayload(
+                        sender = sender,
+                        body = body,
+                        timestamp = timestamp
+                    )
+                    val out = StringBuilder()
+                    smsGeminiClient.streamChat(
+                        apiKey = apiKey,
+                        model = com.salik.agent.data.model.UserPreferences.DEFAULT_TEXT_MODEL,
+                        systemInstruction = com.salik.agent.feature.sms.SmsAiPromptBuilder.SYSTEM_PROMPT,
+                        history = listOf(com.salik.agent.data.remote.ChatTurn(role = "user", text = payload))
+                    ).collect { event ->
+                        if (event is com.salik.agent.data.remote.LlmStreamEvent.Delta) {
+                            out.append(event.text)
+                        }
+                    }
+                    out.toString().takeIf { it.isNotBlank() }
+                }
+            ),
+            calendarHelper = com.salik.agent.feature.sms.SmsCalendarHelper(app),
+            settingsStore = smsSettingsStore,
+            pluginStore = fcPluginStore
+        )
+    }
+
     val cooldownTracker: KeyCooldownTracker = KeyCooldownTracker()
 
     val localModelDownloader: com.salik.agent.data.localai.LocalModelDownloader =
@@ -313,6 +356,7 @@ class AppGraph(val app: Application) {
                 cachedSyncState = state
             }
         }
+        com.salik.agent.feature.sms.SmsProcessorLocator.processor = smsProcessor
     }
 
     lateinit var liveClient: GeminiLiveClient

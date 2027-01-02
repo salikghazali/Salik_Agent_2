@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.NorthEast
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -118,6 +119,7 @@ fun HomeDashboardScreen(
     onOpenKeyVault: () -> Unit = onOpenSettings,
     onOpenVoiceVisualizer: () -> Unit = {},
     onOpenFinance: () -> Unit = {},
+    onOpenSuperSms: () -> Unit = {},
     onOpenServices: () -> Unit = onOpenSettings,
     onOpenApprovals: () -> Unit = onOpenTasks,
     onOpenDashboard: () -> Unit = {},
@@ -492,6 +494,59 @@ fun HomeDashboardScreen(
                             maxLines = 1
                         )
                     }
+                }
+            }
+
+            // Compact Super AI SMS shortcut
+            Surface(
+                onClick = onOpenSuperSms,
+                shape = RoundedCornerShape(20.dp),
+                color = glass.cardFill,
+                shadowElevation = if (glass.isDark) 0.dp else 3.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .testTag("home_open_super_sms")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    PastelIconBadge(
+                        icon = Icons.Outlined.Sms,
+                        backgroundColor = if (glass.isDark) Color(0xFF1A3142) else PastelSkyBg,
+                        iconTint = PastelSkyInk,
+                        size = 32.dp
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = when (prefs.language) {
+                                AppLanguage.URDU -> "سپّر اے آئی ایس ایم ایس"
+                                AppLanguage.HINDI -> "सुपर एआई एसएमएस"
+                                AppLanguage.ENGLISH -> "Super AI SMS"
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1
+                        )
+                        Text(
+                            text = when (prefs.language) {
+                                AppLanguage.URDU -> "بل، سفر، او ٹی پی اور سپیم شیلڈ"
+                                AppLanguage.HINDI -> "बिल, यात्रा, ओटीपी और स्पैम शील्ड"
+                                AppLanguage.ENGLISH -> "Bills, travel, OTP & spam shield"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Outlined.NorthEast,
+                        contentDescription = "Open Super SMS",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 
