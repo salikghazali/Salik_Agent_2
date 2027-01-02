@@ -141,6 +141,8 @@ class GeminiLiveClient(
             it.copy(
                 connectionState = nextState,
                 micLevel = 0f,
+                outputLevel = 0f,
+                isAiSpeaking = false,
                 screenSharing = false,
                 screenVisionSource = "",
                 idleTimedOut = idleTimedOut,
@@ -494,6 +496,14 @@ class GeminiLiveClient(
                                 webSocket?.send(frame.toString())
                             }
                         },
+                        onOutputRms = { outRms ->
+                            _uiState.update {
+                                it.copy(
+                                    outputLevel = outRms,
+                                    isAiSpeaking = outRms > 0.02f
+                                )
+                            }
+                        },
                         onMicError = { msg ->
                             stopSession(errorMessage = msg, retryExhausted = true)
                         }
@@ -523,8 +533,13 @@ class GeminiLiveClient(
                 LiveServerEvent.Interrupted -> {
                     com.salik.agent.automation.AutomationDebugLog.vad("BargeIn", "User interrupted AI playback")
                     audioEngine.flushPlaybackForBargeIn()
+                    _uiState.update { it.copy(outputLevel = 0f, isAiSpeaking = false) }
                 }
-                LiveServerEvent.TurnComplete -> Unit
+                LiveServerEvent.TurnComplete -> {
+                    _uiState.update {
+                        if (it.outputLevel < 0.02f) it.copy(outputLevel = 0f, isAiSpeaking = false) else it
+                    }
+                }
                 is LiveServerEvent.ResumptionHandle -> {
                     scope.launch { liveSessionStore.saveHandle(event.handle) }
                 }

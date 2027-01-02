@@ -58,7 +58,8 @@ class LocalModelDownloader(
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
-        .build()
+        .build(),
+    private val authTokenProvider: (suspend (String) -> String?)? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jobs = ConcurrentHashMap<String, Job>()
@@ -163,12 +164,16 @@ class LocalModelDownloader(
                     )
                 )
                 val reqBuilder = Request.Builder().url(spec.downloadUrl)
+                val authToken = runCatching { authTokenProvider?.invoke(spec.downloadUrl) }.getOrNull()?.trim()
+                if (!authToken.isNullOrBlank()) {
+                    reqBuilder.addHeader("Authorization", "Bearer $authToken")
+                }
                 if (alreadyBytes > 0L) {
                     reqBuilder.addHeader("Range", "bytes=$alreadyBytes-")
                 }
                 httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                     if (resp.code == 401 || resp.code == 403) {
-                        error("Model host requires sign-in (HTTP ${resp.code}). Import a local file or pick Qwen 2.5 / Gemma 3 1B.")
+                        error("This Google Gemma model needs a free Hugging Face Read token (HTTP ${resp.code}). Save your token in AI Services → Hugging Face after accepting the Gemma license, import a local .task file, or download Qwen 2.5 0.5B directly.")
                     }
                     if (!resp.isSuccessful && resp.code != 206) {
                         error("Download failed (HTTP ${resp.code}). Check internet and retry.")

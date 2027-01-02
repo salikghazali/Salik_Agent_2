@@ -90,11 +90,8 @@ import com.salik.agent.data.model.SpeechLanguage
 import com.salik.agent.service.live.AudioRouteMode
 import com.salik.agent.service.live.LiveConnectionState
 import com.salik.agent.service.live.VoicePreviewPlayer
-import com.salik.agent.ui.components.AuroraRobotOrb
-import com.salik.agent.ui.components.AuroraVoiceWaveform
 import com.salik.agent.ui.components.GlassCard
 import com.salik.agent.ui.components.LtrMonoText
-import com.salik.agent.ui.components.RobotMood
 import com.salik.agent.ui.i18n.LocalSalikStrings
 import com.salik.agent.ui.theme.AuroraLavender
 import com.salik.agent.ui.theme.LocalGlassTokens
@@ -603,30 +600,16 @@ fun LiveScreen(
                         }
                     }
 
-                    // Live Salik Pod + reactive frequency waveform directly below
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        AuroraRobotOrb(
-                            size = 104.dp,
-                            mood = when {
-                                isActive && !session.muted -> RobotMood.LISTENING
-                                session.connectionState == LiveConnectionState.CONNECTING ||
-                                    session.connectionState == LiveConnectionState.RECONNECTING -> RobotMood.THINKING
-                                else -> RobotMood.IDLE
-                            },
-                            audioLevel = if (session.muted || !isActive) 0f else session.micLevel
-                        )
-                        AuroraVoiceWaveform(
-                            isActive = isActive && !session.muted,
-                            audioLevel = if (session.muted || !isActive) 0.1f else session.micLevel.coerceAtLeast(0.24f),
-                            barCount = 15,
-                            maxBarHeight = 32.dp,
-                            barWidth = 4.dp
-                        )
-                    }
+                    // Reactive audio visualizer responding to both user mic and AI output voice
+                    LiveReactiveVisualizer(
+                        connectionState = session.connectionState,
+                        muted = session.muted,
+                        micLevel = session.micLevel,
+                        outputLevel = session.outputLevel,
+                        isAiSpeaking = session.isAiSpeaking,
+                        language = state.language,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     // Primary controls — NEVER bounce back when key/mic is missing
                     if (!state.hasActiveGeminiKey) {

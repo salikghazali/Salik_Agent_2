@@ -31,6 +31,8 @@ data class LiveUiState(
     val audioRoute: AudioRouteMode = AudioRouteMode.SPEAKER,
     val bluetoothAvailable: Boolean = false,
     val micLevel: Float = 0f,
+    val outputLevel: Float = 0f,
+    val isAiSpeaking: Boolean = false,
     val screenSharing: Boolean = false,
     val captions: List<LiveCaptionLine> = emptyList(),
     val reconnectCount: Int = 0,

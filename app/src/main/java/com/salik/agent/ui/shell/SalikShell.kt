@@ -366,6 +366,7 @@ fun SalikShell(
                                 pendingDashboardSection = DashboardSection.TASK_CENTER
                                 navController.navigate(SalikDestination.BLUEPRINT_DASHBOARD.route)
                             },
+                            onOpenChat = { navigateTo(SalikDestination.CHAT) },
                             onRunWorkflow = { prompt ->
                                 pendingChatPrompt = prompt
                                 navigateTo(SalikDestination.CHAT)

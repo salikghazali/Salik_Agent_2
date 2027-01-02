@@ -101,7 +101,16 @@ class AppGraph(val app: Application) {
     val cooldownTracker: KeyCooldownTracker = KeyCooldownTracker()
 
     val localModelDownloader: com.salik.agent.data.localai.LocalModelDownloader =
-        com.salik.agent.data.localai.LocalModelDownloader(app)
+        com.salik.agent.data.localai.LocalModelDownloader(
+            context = app,
+            authTokenProvider = { url ->
+                if (url.contains("huggingface.co", ignoreCase = true)) {
+                    servicesStore.getDecryptedApiKey(com.salik.agent.data.remote.ServicesCatalog.ID_HUGGINGFACE)
+                } else {
+                    null
+                }
+            }
+        )
 
     val settingsSyncValidator: com.salik.agent.feature.settings.SettingsSyncValidator by lazy {
         com.salik.agent.feature.settings.SettingsSyncValidator(app)
@@ -249,6 +258,10 @@ class AppGraph(val app: Application) {
 
     val homeWidgetPreferences: com.salik.agent.feature.home.HomeWidgetPreferences by lazy {
         com.salik.agent.feature.home.HomeWidgetPreferences(app)
+    }
+
+    val quickActionsPreferences: com.salik.agent.ui.home.QuickActionsPreferences by lazy {
+        com.salik.agent.ui.home.QuickActionsPreferences(app)
     }
 
     val fcPluginStore: com.salik.agent.feature.plugins.FcPluginStore by lazy {

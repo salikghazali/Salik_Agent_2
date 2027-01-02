@@ -47,6 +47,10 @@ class LiveAudioEngine(
         Thread(runnable, "SalikLivePlayback").apply { isDaemon = true }
     }
     private val playbackGeneration = AtomicLong(0L)
+    private val pendingPlaybackChunks = java.util.concurrent.atomic.AtomicInteger(0)
+
+    @Volatile
+    private var outputRmsListener: ((Float) -> Unit)? = null
 
     @Volatile
     private var muted = false
@@ -141,9 +145,12 @@ class LiveAudioEngine(
         scope: CoroutineScope,
         initialRoute: AudioRouteMode = AudioRouteMode.SPEAKER,
         onPcm16kChunk: (base64: String, rmsLevel: Float) -> Unit,
+        onOutputRms: ((rmsLevel: Float) -> Unit)? = null,
         onMicError: (String) -> Unit
     ) {
         stop()
+        outputRmsListener = onOutputRms
+        pendingPlaybackChunks.set(0)
         playbackGeneration.incrementAndGet()
         applyAutoAudioRoute()
         registerDeviceCallback()
@@ -262,15 +269,26 @@ class LiveAudioEngine(
         val bytes = runCatching { Base64.decode(base64Pcm, Base64.DEFAULT) }.getOrNull() ?: return
         if (bytes.isEmpty()) return
         val gen = playbackGeneration.get()
+        pendingPlaybackChunks.incrementAndGet()
         playbackExecutor.execute {
-            if (playbackGeneration.get() != gen) return@execute
-            val track = audioTrack ?: return@execute
-            runCatching {
-                var offset = 0
-                while (offset < bytes.size && playbackGeneration.get() == gen) {
-                    val written = track.write(bytes, offset, bytes.size - offset, AudioTrack.WRITE_BLOCKING)
-                    if (written <= 0) break
-                    offset += written
+            try {
+                if (playbackGeneration.get() != gen) return@execute
+                val track = audioTrack ?: return@execute
+                runCatching {
+                    var offset = 0
+                    while (offset < bytes.size && playbackGeneration.get() == gen) {
+                        val remaining = bytes.size - offset
+                        val sliceSize = remaining.coerceAtMost(OUT_RMS_SLICE_BYTES)
+                        val sliceRms = computeRmsNormalizedOffset(bytes, offset, sliceSize)
+                        outputRmsListener?.invoke(sliceRms)
+                        val written = track.write(bytes, offset, sliceSize, AudioTrack.WRITE_BLOCKING)
+                        if (written <= 0) break
+                        offset += written
+                    }
+                }
+            } finally {
+                if (pendingPlaybackChunks.decrementAndGet() <= 0 && playbackGeneration.get() == gen) {
+                    outputRmsListener?.invoke(0f)
                 }
             }
         }
@@ -278,6 +296,8 @@ class LiveAudioEngine(
 
     fun flushPlaybackForBargeIn() {
         playbackGeneration.incrementAndGet()
+        pendingPlaybackChunks.set(0)
+        outputRmsListener?.invoke(0f)
         val track = audioTrack ?: return
         runCatching {
             track.pause()
@@ -288,6 +308,9 @@ class LiveAudioEngine(
 
     fun stop() {
         playbackGeneration.incrementAndGet()
+        pendingPlaybackChunks.set(0)
+        outputRmsListener?.invoke(0f)
+        outputRmsListener = null
         unregisterDeviceCallback()
         recordJob?.cancel()
         recordJob = null
@@ -318,11 +341,15 @@ class LiveAudioEngine(
         }
     }
 
-    private fun computeRmsNormalized(buffer: ByteArray, length: Int): Float {
+    private fun computeRmsNormalized(buffer: ByteArray, length: Int): Float =
+        computeRmsNormalizedOffset(buffer, 0, length)
+
+    private fun computeRmsNormalizedOffset(buffer: ByteArray, offset: Int, length: Int): Float {
         var sum = 0.0
         var samples = 0
-        var i = 0
-        while (i + 1 < length) {
+        val end = (offset + length).coerceAtMost(buffer.size)
+        var i = offset
+        while (i + 1 < end) {
             val low = buffer[i].toInt() and 0xFF
             val high = buffer[i + 1].toInt()
             val sample = (high shl 8) or low
@@ -339,5 +366,6 @@ class LiveAudioEngine(
         private const val IN_SAMPLE_RATE = 16_000
         private const val OUT_SAMPLE_RATE = 24_000
         private const val IN_CHUNK_BYTES = 3200 // 100ms of PCM16 @ 16kHz
+        private const val OUT_RMS_SLICE_BYTES = 2400 // 50ms of PCM16 @ 24kHz
     }
 }

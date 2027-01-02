@@ -63,6 +63,7 @@ import com.salik.agent.ui.settings.IntegrationsBackupSection
 import com.salik.agent.ui.settings.PermissionsOnboardingSection
 import com.salik.agent.ui.settings.PersonalMemorySection
 import com.salik.agent.ui.settings.RoutinesSection
+import com.salik.agent.ui.settings.SecureSettingsPanel
 import com.salik.agent.ui.settings.SettingsApiKeysSection
 import com.salik.agent.ui.settings.SettingsAppearanceSection
 import com.salik.agent.ui.settings.SettingsEvent
@@ -90,6 +91,7 @@ fun BlueprintSettingsHost(
     onOpenTelegram: () -> Unit = {},
     onOpenApprovals: () -> Unit = {},
     onOpenDashboard: () -> Unit = {},
+    onOpenChat: () -> Unit = {},
     onRunWorkflow: (String) -> Unit = {}
 ) {
     val strings = LocalSalikStrings.current
@@ -290,6 +292,15 @@ fun BlueprintSettingsHost(
                             }
 
                             SettingsCategory.API_KEYS_VAULT -> {
+                                appGraph?.let { graph ->
+                                    SecureSettingsPanel(
+                                        preferences = prefs,
+                                        vault = current.vault,
+                                        settingsRepository = graph.settingsRepository,
+                                        keyVaultRepository = graph.keyVaultRepository,
+                                        onOpenChat = onOpenChat
+                                    )
+                                }
                                 SettingsApiKeysSection(
                                     vault = current.vault,
                                     cooldowns = current.cooldowns,

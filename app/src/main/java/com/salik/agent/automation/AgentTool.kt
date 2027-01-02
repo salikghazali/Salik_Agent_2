@@ -130,7 +130,7 @@ object CommandRouter {
             if (q.isNotBlank()) return listOf(AgentTool.SearchInApp(null, q))
         }
 
-        return listOf(AgentTool.GoogleSearch(c))
+        return listOf(AgentTool.Unknown(c))
     }
 
     private fun extractQuery(text: String, stopWords: List<String>): String {

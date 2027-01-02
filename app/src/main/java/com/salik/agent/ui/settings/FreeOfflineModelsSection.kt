@@ -191,7 +191,12 @@ fun FreeOfflineModelsSection(
                                 color = if (ramGb >= spec.minRamGb) PastelSkyBg else MaterialTheme.colorScheme.errorContainer
                             ) {
                                 Text(
-                                    text = if (spec.isDefaultRecommended && ramGb >= spec.minRamGb) "Recommended" else "${spec.minRamGb}GB+ RAM",
+                                    text = when {
+                                        ramGb < spec.minRamGb -> "${spec.minRamGb}GB+ RAM"
+                                        spec.requiresHfToken -> "HF Token"
+                                        spec.isDefaultRecommended -> "Direct"
+                                        else -> "${spec.minRamGb}GB+ RAM"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (ramGb >= spec.minRamGb) PastelSkyInk else MaterialTheme.colorScheme.error,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)

@@ -28,7 +28,14 @@ import java.util.concurrent.atomic.AtomicReference
  * Guarantees we never discard partial reasoning output when `</think>` is missing.
  */
 object ThinkTagParser {
-    private val STOP_MARKERS = listOf("<|im_end|>", "<|endoftext|>", "<|end|>")
+    private val STOP_MARKERS = listOf(
+        "<|im_end|>",
+        "<|endoftext|>",
+        "<|end|>",
+        "<end_of_turn>",
+        "<start_of_turn>",
+        "<eos>"
+    )
 
     fun stripStopTokens(text: String): String {
         var out = text
@@ -119,30 +126,76 @@ object ThinkTagParser {
         return sb.toString()
     }
 
+    fun buildGemmaPrompt(
+        history: List<ChatTurn>,
+        systemPrompt: String = DEFAULT_SYSTEM_PROMPT
+    ): String {
+        val recent = history.takeLast(6)
+        val sb = StringBuilder()
+        var injectedSystem = false
+        recent.forEach { turn ->
+            val role = if (turn.role == "model") "model" else "user"
+            sb.append("<start_of_turn>").append(role).append('\n')
+            if (role == "user" && !injectedSystem) {
+                sb.append(systemPrompt.trim()).append("\n\n")
+                injectedSystem = true
+            }
+            sb.append(turn.text.trim())
+            sb.append("<end_of_turn>\n")
+        }
+        if (!injectedSystem) {
+            sb.append("<start_of_turn>user\n").append(systemPrompt.trim()).append("<end_of_turn>\n")
+        }
+        sb.append("<start_of_turn>model\n")
+        return sb.toString()
+    }
+
+    fun resolvePromptFormat(modelKey: String, fileName: String = ""): LocalPromptFormat {
+        LocalModelCatalog.findByModelKey(modelKey)?.let { return it.promptFormat }
+        val lower = "${modelKey.lowercase()} ${fileName.lowercase()}"
+        return if (lower.contains("gemma")) LocalPromptFormat.GEMMA else LocalPromptFormat.CHATML
+    }
+
+    fun buildPromptForModel(
+        history: List<ChatTurn>,
+        modelKey: String,
+        fileName: String = "",
+        systemPrompt: String = DEFAULT_SYSTEM_PROMPT
+    ): String = when (resolvePromptFormat(modelKey, fileName)) {
+        LocalPromptFormat.GEMMA -> buildGemmaPrompt(history, systemPrompt)
+        LocalPromptFormat.CHATML -> buildChatMlPrompt(history, systemPrompt)
+    }
+
     fun buildFriendlyFallback(lastUserText: String, modelLabel: String): String {
         val isUrdu = lastUserText.any { it in '\u0600'..'\u06FF' }
         val isHindi = lastUserText.any { it in '\u0900'..'\u097F' }
         return when {
-            isUrdu -> "آف لائن ماڈل **$modelLabel** نے اس سوال پر مکمل جواب نہیں دیا۔ چھوٹا سوال دوبارہ پوچھیں، یا تیز اور قابلِ اعتماد آف لائن جوابات کے لیے **Qwen 2.5 0.5B Instruct** پر سوئچ کریں۔"
-            isHindi -> "ऑफ़लाइन मॉडल **$modelLabel** इस प्रश्न पर पूरा उत्तर नहीं दे पाया। कृपया छोटा प्रश्न दोबारा पूछें, या तेज़ और भरोसेमंद ऑफ़लाइन उत्तरों के लिए **Qwen 2.5 0.5B Instruct** चुनें।"
-            else -> "Offline model **$modelLabel** couldn't produce a final answer for this prompt. Try a shorter question, or switch to **Qwen 2.5 0.5B Instruct** for fast, reliable offline replies."
+            isUrdu -> "آف لائن ماڈل **$modelLabel** نے اس سوال پر مکمل جواب نہیں دیا۔ چھوٹا سوال دوبارہ پوچھیں، یا تیز آف لائن جوابات کے لیے **Qwen 2.5 0.5B Instruct** یا **Google Gemma 3 1B IT** منتخب کریں۔"
+            isHindi -> "ऑफ़लाइन मॉडल **$modelLabel** इस प्रश्न पर पूरा उत्तर नहीं दे पाया। छोटा प्रश्न दोबारा पूछें, या तेज़ ऑफ़लाइन उत्तरों के लिए **Qwen 2.5 0.5B Instruct** या **Google Gemma 3 1B IT** चुनें।"
+            else -> "Offline model **$modelLabel** couldn't produce a final answer for this prompt. Try a shorter question, or switch to **Qwen 2.5 0.5B Instruct** or **Google Gemma 3 1B IT** for fast offline replies."
         }
     }
 
-    fun buildFriendlyEngineError(lastUserText: String, modelLabel: String, isOom: Boolean): String {
+    fun buildFriendlyEngineError(
+        lastUserText: String,
+        modelLabel: String,
+        isOom: Boolean,
+        detail: String? = null
+    ): String {
         val isUrdu = lastUserText.any { it in '\u0600'..'\u06FF' }
         val isHindi = lastUserText.any { it in '\u0900'..'\u097F' }
+        val reasonSuffix = detail?.takeIf { it.isNotBlank() }?.let { " (${it.take(90)})" }.orEmpty()
         return if (isOom) {
             when {
-                isUrdu -> "**$modelLabel** لوڈ کرنے کے لیے میموری کم ہے۔ دوسری ایپس بند کریں یا ہلکا **Qwen 2.5 0.5B Instruct** منتخب کریں۔"
-                isHindi -> "**$modelLabel** लोड करने के लिए मेमोरी कम है। अन्य ऐप बंद करें या हल्का **Qwen 2.5 0.5B Instruct** चुनें।"
-                else -> "Not enough free memory to run **$modelLabel**. Close background apps or switch to **Qwen 2.5 0.5B Instruct** for smooth offline replies."
+                isUrdu -> "**$modelLabel** لوڈ کرنے کے لیے میموری کم ہے۔ دوسری ایپس بند کریں یا ہلکا **Qwen 2.5 0.5B Instruct** / **Google Gemma 3 1B IT** منتخب کریں۔"
+                isHindi -> "**$modelLabel** लोड करने के लिए मेमोरी कम है। अन्य ऐप बंद करें या हल्का **Qwen 2.5 0.5B Instruct** / **Google Gemma 3 1B IT** चुनें।"
+                else -> "Not enough free memory to run **$modelLabel**. Close background apps or switch to **Qwen 2.5 0.5B Instruct** or **Google Gemma 3 1B IT**."
             }
         } else {
             when {
-                isUrdu -> "**$modelLabel** اس وقت جواب شروع نہیں کر سکا۔ دوبارہ کوشش کریں یا **Qwen 2.5 0.5B Instruct** پر سوئچ کریں۔"
-                isHindi -> "**$modelLabel** अभी उत्तर शुरू नहीं कर सका। कृपया दोबारा प्रयास करें या **Qwen 2.5 0.5B Instruct** चुनें।"
-                else -> "**$modelLabel** couldn't start an offline reply right now. Please try again or switch to **Qwen 2.5 0.5B Instruct**."
+                isUrdu -> "**$modelLabel** اس وقت جواب شروع نہیں کر سکا$reasonSuffix۔ دوبارہ کوشش کریں یا **Qwen 2.5 0.5B Instruct** / **Google Gemma 3 1B IT** (.task) منتخب کریں۔"
+                isHindi -> "**$modelLabel** अभी उत्तर शुरू नहीं कर सका$reasonSuffix। कृपया दोबारा प्रयास करें या **Qwen 2.5 0.5B Instruct** / **Google Gemma 3 1B IT** (.task) चुनें।"
+                else -> "**$modelLabel** couldn't start an offline reply right now$reasonSuffix. Please try again or switch to **Qwen 2.5 0.5B Instruct** or **Google Gemma 3 1B IT** (.task)."
             }
         }
     }
@@ -248,7 +301,7 @@ class LocalLlmClient(
 
         // 2. Real MediaPipe GenAI native on-device inference on background executor
         if (context != null && modelFile != null && modelFile.exists() && isMediaPipeCompatible(modelFile)) {
-            return streamWithMediaPipe(context, modelFile, modelLabel, history, lastUserText)
+            return streamWithMediaPipe(context, modelFile, selectedModelKey, modelLabel, history, lastUserText)
         }
 
         // 3. Honest, actionable guidance when no runnable model file is downloaded yet
@@ -262,6 +315,7 @@ class LocalLlmClient(
     private fun streamWithMediaPipe(
         appContext: Context,
         modelFile: File,
+        selectedModelKey: String,
         modelLabel: String,
         history: List<ChatTurn>,
         lastUserText: String
@@ -286,15 +340,20 @@ class LocalLlmClient(
             ThinkTagParser.recommendedMaxTokens(availRamMb),
             syncState.localMaxTokens.coerceAtLeast(256)
         )
+        val safeContext = minOf(
+            requestedMax,
+            syncState.localContextSize.coerceIn(512, 2048)
+        )
         val maxTokens = ThinkTagParser.clampToModelCache(
-            requested = maxOf(requestedMax, syncState.localContextSize.coerceAtMost(2048)),
+            requested = safeContext,
             fileName = modelFile.name
         )
         val engine = try {
             withContext(inferenceDispatcher) {
                 ensureEngineLoaded(appContext, modelFile.absolutePath, maxTokens)
             }
-        } catch (_: OutOfMemoryError) {
+        } catch (err: OutOfMemoryError) {
+            com.salik.agent.automation.AutomationDebugLog.error("LocalLLM", "OOM loading ${modelFile.name}: ${err.message}")
             trySend(
                 LlmStreamEvent.Delta(
                     text = ThinkTagParser.buildFriendlyEngineError(lastUserText, modelLabel, isOom = true),
@@ -306,11 +365,17 @@ class LocalLlmClient(
             close()
             return@callbackFlow
         } catch (err: Throwable) {
+            com.salik.agent.automation.AutomationDebugLog.error("LocalLLM", "Load failed for ${modelFile.name}: ${err.javaClass.simpleName}: ${err.message}")
             val isOomMsg = err.message?.contains("memory", ignoreCase = true) == true ||
                 err.message?.contains("oom", ignoreCase = true) == true
             trySend(
                 LlmStreamEvent.Delta(
-                    text = ThinkTagParser.buildFriendlyEngineError(lastUserText, modelLabel, isOom = isOomMsg),
+                    text = ThinkTagParser.buildFriendlyEngineError(
+                        lastUserText = lastUserText,
+                        modelLabel = modelLabel,
+                        isOom = isOomMsg,
+                        detail = err.message?.lineSequence()?.firstOrNull()
+                    ),
                     model = modelLabel,
                     providerLabel = PROVIDER_LABEL
                 )
@@ -322,8 +387,18 @@ class LocalLlmClient(
 
         val threadCap = ThinkTagParser.recommendedThreadCount()
         val providerTag = "Offline · On-Device ($activeBackendLabel · ${threadCap}T)"
-        val primaryPrompt = ThinkTagParser.buildChatMlPrompt(history, ThinkTagParser.DEFAULT_SYSTEM_PROMPT)
-        val retryPrompt = ThinkTagParser.buildChatMlPrompt(history, ThinkTagParser.DIRECT_NO_THINK_SYSTEM_PROMPT)
+        val primaryPrompt = ThinkTagParser.buildPromptForModel(
+            history = history,
+            modelKey = selectedModelKey,
+            fileName = modelFile.name,
+            systemPrompt = ThinkTagParser.DEFAULT_SYSTEM_PROMPT
+        )
+        val retryPrompt = ThinkTagParser.buildPromptForModel(
+            history = history,
+            modelKey = selectedModelKey,
+            fileName = modelFile.name,
+            systemPrompt = ThinkTagParser.DIRECT_NO_THINK_SYSTEM_PROMPT
+        )
 
         fun createFreshSession(temperature: Float): LlmInferenceSession {
             val opts = LlmInferenceSession.LlmInferenceSessionOptions.builder()
@@ -482,14 +557,30 @@ class LocalLlmClient(
                 .build()
             activeBackendLabel = "GPU"
             LlmInference.createFromOptions(appContext.applicationContext, gpuOpts)
-        } catch (_: Throwable) {
-            val cpuOpts = LlmInference.LlmInferenceOptions.builder()
-                .setModelPath(modelPath)
-                .setMaxTokens(maxTokens)
-                .setPreferredBackend(LlmInference.Backend.CPU)
-                .build()
-            activeBackendLabel = "CPU"
-            LlmInference.createFromOptions(appContext.applicationContext, cpuOpts)
+        } catch (gpuErr: Throwable) {
+            com.salik.agent.automation.AutomationDebugLog.error("LocalLLM", "GPU init failed, trying CPU: ${gpuErr.message}")
+            try {
+                val cpuOpts = LlmInference.LlmInferenceOptions.builder()
+                    .setModelPath(modelPath)
+                    .setMaxTokens(maxTokens)
+                    .setPreferredBackend(LlmInference.Backend.CPU)
+                    .build()
+                activeBackendLabel = "CPU"
+                LlmInference.createFromOptions(appContext.applicationContext, cpuOpts)
+            } catch (cpuErr: Throwable) {
+                if (maxTokens > 1024) {
+                    com.salik.agent.automation.AutomationDebugLog.error("LocalLLM", "CPU init failed at $maxTokens tokens, retrying 1024: ${cpuErr.message}")
+                    val safeOpts = LlmInference.LlmInferenceOptions.builder()
+                        .setModelPath(modelPath)
+                        .setMaxTokens(1024)
+                        .setPreferredBackend(LlmInference.Backend.CPU)
+                        .build()
+                    activeBackendLabel = "CPU-Safe"
+                    LlmInference.createFromOptions(appContext.applicationContext, safeOpts)
+                } else {
+                    throw cpuErr
+                }
+            }
         }
 
         llmInference = created

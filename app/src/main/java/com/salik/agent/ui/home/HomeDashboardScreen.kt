@@ -495,6 +495,12 @@ fun HomeDashboardScreen(
                 }
             }
 
+            // 7. Customizable Quick Actions Dashboard (Flashlight, Wi-Fi, Silent Mode, etc.)
+            HomeQuickActionsCard(
+                preferences = appGraph.quickActionsPreferences,
+                language = prefs.language
+            )
+
             // Clearance for fixed 80dp floating pill bottom navigation bar
             Spacer(modifier = Modifier.height(108.dp))
         }
