@@ -190,6 +190,12 @@ enum class SalikDestination(
         selectedIcon = Icons.Filled.AutoAwesome,
         unselectedIcon = Icons.Outlined.AutoAwesome,
         testTag = "nav_model_selection"
+    ),
+    PERSONALITY(
+        route = "salik_personality",
+        selectedIcon = Icons.Filled.SmartToy,
+        unselectedIcon = Icons.Outlined.SmartToy,
+        testTag = "nav_personality"
     );
 
     fun label(strings: SalikStrings): String = when (this) {
@@ -218,7 +224,8 @@ enum class SalikDestination(
         CUSTOM_NEWS -> "Custom News"
         SPORTS_UPDATES -> "Sports Updates"
         ARTIST_UPDATES -> "Artist Updates"
-        MODEL_SELECTION -> "Model Selection"
+        MODEL_SELECTION -> "Offline Models"
+        PERSONALITY -> "My Personality"
     }
 
     companion object {

@@ -239,3 +239,114 @@ private fun ModelSelectionRow(
         )
     }
 }
+
+/**
+ * Dedicated Offline Models screen where users download, pause, resume, import, delete,
+ * and activate on-device models directly. Cloud models & API keys live in AI Services.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OfflineModelsScreen(
+    preferences: com.salik.agent.data.model.UserPreferences,
+    onOpenCloudServices: () -> Unit,
+    onBack: () -> Unit,
+    language: AppLanguage = preferences.language
+) {
+    val layoutDir = if (language == AppLanguage.URDU) LayoutDirection.Rtl else LayoutDirection.Ltr
+    val title = when (language) {
+        AppLanguage.URDU -> "آف لائن ماڈلز"
+        AppLanguage.HINDI -> "ऑफ़लाइन मॉडल"
+        AppLanguage.ENGLISH -> "Offline Models"
+    }
+    val cloudHint = when (language) {
+        AppLanguage.URDU -> "کلاؤڈ API کیز اور ماڈل کا انتخاب AI سروسز میں دستیاب ہے۔"
+        AppLanguage.HINDI -> "क्लाउड API कुंजी और मॉडल चयन AI सेवाएँ में उपलब्ध है।"
+        AppLanguage.ENGLISH -> "Cloud API keys and cloud model selection live inside AI Services."
+    }
+    val cloudButtonLabel = when (language) {
+        AppLanguage.URDU -> "AI سروسز اور کلاؤڈ ماڈلز کھولیں"
+        AppLanguage.HINDI -> "AI सेवाएँ और क्लाउड मॉडल खोलें"
+        AppLanguage.ENGLISH -> "Open AI Services & Cloud Models"
+    }
+
+    CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = title,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("offline_models_back")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back"
+                            )
+                        }
+                    }
+                )
+            }
+        ) { padding ->
+            Responsive360Container(modifier = Modifier.padding(padding)) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("offline_models_screen"),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        com.salik.agent.ui.settings.FreeOfflineModelsSection(preferences = preferences)
+                    }
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = cloudHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                androidx.compose.material3.OutlinedButton(
+                                    onClick = onOpenCloudServices,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("offline_models_open_services")
+                                ) {
+                                    Text(
+                                        text = cloudButtonLabel,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        Spacer(Modifier.height(96.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+

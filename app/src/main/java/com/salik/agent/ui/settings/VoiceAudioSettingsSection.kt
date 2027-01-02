@@ -15,10 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
-import androidx.compose.material.icons.outlined.BluetoothAudio
-import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.Hearing
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RecordVoiceOver
@@ -218,44 +214,6 @@ fun VoiceAudioSettingsSection(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Live Model
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = AuroraLavender, modifier = Modifier.size(22.dp))
-                Text(
-                    text = "Live Model",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(
-                    UserPreferences.DEFAULT_LIVE_MODEL to "gemini-live-1 (Primary)",
-                    UserPreferences.FALLBACK_LIVE_MODEL to "gemini-4-live (Fallback)"
-                ).forEach { (modelId, label) ->
-                    FilterChip(
-                        selected = preferences.liveModel == modelId,
-                        onClick = { onSelectLiveModel(modelId) },
-                        label = {
-                            Text(
-                                text = label,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp).testTag("live_model_chip_$modelId")
-                    )
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
             // Male Voices
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -302,48 +260,6 @@ fun VoiceAudioSettingsSection(
                     onSelect = { onSelectVoice(voice.voiceName) },
                     onPreview = { previewVoice(voice) }
                 )
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-            // Default Audio Route
-            Text(
-                text = "Default Audio Route",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(
-                    Triple("SPEAKER", "Speaker", Icons.AutoMirrored.Outlined.VolumeUp),
-                    Triple("BLUETOOTH", "Bluetooth", Icons.Outlined.BluetoothAudio),
-                    Triple("EARPIECE", "Earpiece", Icons.Outlined.Hearing)
-                ).forEach { (key, label, icon) ->
-                    val selected = preferences.defaultAudioRoute == key
-                    Surface(
-                        onClick = { onSelectAudioRoute(key) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("default_route_${key.lowercase()}")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

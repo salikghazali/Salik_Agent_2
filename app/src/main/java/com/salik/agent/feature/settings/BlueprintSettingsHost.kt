@@ -224,33 +224,44 @@ fun BlueprintSettingsHost(
                                     onToggleDynamicColor = viewModel::setDynamicColor,
                                     onSelectLanguage = viewModel::setLanguage
                                 )
-                                AssistantPersonaSection(preferences = prefs)
                             }
 
                             SettingsCategory.AI_MODELS_PROVIDERS -> {
-                                SettingsModelsSection(
-                                    preferences = prefs,
-                                    modelListState = modelListState,
-                                    hasActiveGeminiKey = current.vault.activeGeminiKeyCount > 0,
-                                    onLoadModelsFromApi = viewModel::loadModelsFromApi,
-                                    onSaveModels = viewModel::saveModels,
-                                    onResetModels = viewModel::resetModels,
-                                    onSelectTimeout = viewModel::setLiveIdleTimeout
-                                )
-                                Button(
-                                    onClick = onOpenServices,
-                                    shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("bp_open_services_button")
-                                ) {
-                                    Text(
-                                        text = String.format(strings.v110.settingsBackupProvidersFormat, servicesCount),
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                GlassCard(modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(16.dp)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Text(
+                                            text = when (prefs.language) {
+                                                AppLanguage.URDU -> "کلاؤڈ API کیز اور ماڈل کا انتخاب"
+                                                AppLanguage.HINDI -> "क्लाउड API कुंजी और मॉडल चयन"
+                                                AppLanguage.ENGLISH -> "Cloud API Keys & Model Selection"
+                                            },
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                        Text(
+                                            text = when (prefs.language) {
+                                                AppLanguage.URDU -> "اپنی API Key درج کریں اور وہیں پر اپنا کلاؤڈ ماڈل منتخب کریں۔"
+                                                AppLanguage.HINDI -> "अपनी API Key दर्ज करें और वहीं पर अपना क्लाउड मॉडल चुनें।"
+                                                AppLanguage.ENGLISH -> "Enter your API key and pick your cloud model together in one place."
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Button(
+                                            onClick = onOpenServices,
+                                            shape = RoundedCornerShape(999.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("bp_open_services_button")
+                                        ) {
+                                            Text(
+                                                text = String.format(strings.v110.settingsBackupProvidersFormat, servicesCount),
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                 }
                                 FreeOfflineModelsSection(preferences = prefs)
                                 LocalModelEngineTuningCard(
@@ -397,6 +408,7 @@ fun BlueprintSettingsHost(
                             }
 
                             SettingsCategory.MEMORY_PERSONALIZATION -> {
+                                AssistantPersonaSection(preferences = prefs)
                                 PersonalMemorySection()
                             }
 

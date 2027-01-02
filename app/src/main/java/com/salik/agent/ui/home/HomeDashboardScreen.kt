@@ -32,7 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.NorthEast
 import androidx.compose.material.icons.outlined.Notifications
@@ -140,6 +140,7 @@ fun HomeDashboardScreen(
         com.salik.agent.feature.settings.SettingsSyncState()
     )
     var showVoiceOverlay by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(false) }
     val moodColor = LocalSalikMoodColor.current
     val lookTracker = remember { SalikPointerTracker() }
 
@@ -209,14 +210,14 @@ fun HomeDashboardScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // 1. Clean Top Header (Room / Status dot / Settings Avatar)
+            // 1. Clean Top Header (History / Status dot / Settings Avatar)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    onClick = onOpenRoom,
+                    onClick = { showHistorySheet = true },
                     shape = CircleShape,
                     color = glass.cardFill,
                     shadowElevation = if (glass.isDark) 0.dp else 4.dp,
@@ -224,8 +225,12 @@ fun HomeDashboardScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Outlined.Menu,
-                            contentDescription = "Open Bot Room",
+                            imageVector = Icons.Outlined.History,
+                            contentDescription = when (prefs.language) {
+                                AppLanguage.URDU -> "ہسٹری کھولیں"
+                                AppLanguage.HINDI -> "इतिहास खोलें"
+                                AppLanguage.ENGLISH -> "Open History"
+                            },
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
                         )
@@ -297,10 +302,10 @@ fun HomeDashboardScreen(
                 onOrbClick = { showVoiceOverlay = true }
             )
 
-            // 3. Prominent Right-Aligned Gemini Live Status Pill
+            // 3. Prominent Centered Gemini Live Status Pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
+                horizontalArrangement = Arrangement.Center
             ) {
                 Surface(
                     onClick = onOpenLive,
@@ -500,6 +505,16 @@ fun HomeDashboardScreen(
             initialLanguage = prefs.language,
             onDismiss = { showVoiceOverlay = false },
             onCommandReady = onRunVoicePrompt
+        )
+    }
+
+    if (showHistorySheet) {
+        HomeHistorySheet(
+            appGraph = appGraph,
+            language = prefs.language,
+            onOpenChat = onOpenChat,
+            onOpenTasks = onOpenTasks,
+            onDismiss = { showHistorySheet = false }
         )
     }
 }

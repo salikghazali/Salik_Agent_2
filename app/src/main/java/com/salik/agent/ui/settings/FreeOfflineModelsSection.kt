@@ -1,7 +1,5 @@
 package com.salik.agent.ui.settings
 
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -21,7 +19,6 @@ import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Button
@@ -136,7 +133,11 @@ fun FreeOfflineModelsSection(
             }
 
             Text(
-                text = "RAM: ${ramGb} GB · Free storage: ${freeMb} MB · Models download on-demand to private app storage (zero APK bloat).",
+                text = when (preferences.language) {
+                    AppLanguage.URDU -> "RAM: ${ramGb} GB · خالی جگہ: ${freeMb} MB · ماڈلز نجی اسٹوریج میں ڈاؤن لوڈ ہوتے ہیں۔"
+                    AppLanguage.HINDI -> "RAM: ${ramGb} GB · खाली स्टोरेज: ${freeMb} MB · मॉडल प्राइवेट स्टोरेज में डाउनलोड होते हैं।"
+                    AppLanguage.ENGLISH -> "RAM: ${ramGb} GB · Free storage: ${freeMb} MB · Models download on-demand to private app storage."
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -342,57 +343,6 @@ fun FreeOfflineModelsSection(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary
                 )
-            }
-
-            // Free Cloud Provider Quick Presets
-            Text(
-                text = "Free Cloud Providers (Optional Key)",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(top = 8.dp)
-            )
-            LocalModelCatalog.cloudFreePresets.forEach { preset ->
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = preset.name,
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "${preset.providerLabel} · ${preset.modelId}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(preset.keyUrl))
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    )
-                                }
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                contentDescription = "Get free API key",
-                                tint = AuroraLavender
-                            )
-                        }
-                    }
-                }
             }
         }
     }

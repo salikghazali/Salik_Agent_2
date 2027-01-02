@@ -245,7 +245,10 @@ fun SalikShell(
                                 pendingSettingsCategory = null
                                 navController.navigate(SalikDestination.SETTINGS.route)
                             },
-                            onOpenLive = { navController.navigate(SalikDestination.LIVE.route) },
+                            onOpenLive = {
+                                pendingSettingsCategory = SettingsCategory.VOICE_AUDIO
+                                navController.navigate(SalikDestination.SETTINGS.route)
+                            },
                             onOpenAgents = { navController.navigate(SalikDestination.AGENTS.route) },
                             onOpenTasks = { navController.navigate(SalikDestination.TASKS.route) },
                             onOpenTools = { navController.navigate(SalikDestination.TOOLS.route) },
@@ -256,8 +259,7 @@ fun SalikShell(
                                 navController.navigate(SalikDestination.BLUEPRINT_DASHBOARD.route)
                             },
                             onOpenPersonality = {
-                                pendingSettingsCategory = SettingsCategory.GENERAL
-                                navController.navigate(SalikDestination.SETTINGS.route)
+                                navController.navigate(SalikDestination.PERSONALITY.route)
                             },
                             onOpenModelSelection = {
                                 navController.navigate(SalikDestination.MODEL_SELECTION.route)
@@ -268,48 +270,24 @@ fun SalikShell(
                         val prefs by appGraph.settingsRepository.preferencesFlow.collectAsStateWithLifecycle(
                             com.salik.agent.data.model.UserPreferences()
                         )
-                        val cloudOptions = remember {
-                            (com.salik.agent.data.remote.ModelFilter.VERIFIED_GEMINI_TEXT_INFO +
-                                com.salik.agent.data.remote.ModelFilter.VERIFIED_GEMINI_LIVE_INFO).map { info ->
-                                com.salik.agent.feature.settings.ModelOption(
-                                    id = info.id,
-                                    displayName = info.displayName,
-                                    subtitle = info.description,
-                                    isLocal = false,
-                                    isInstalled = true,
-                                    supportsLive = info.supportedMethods.contains("bidiGenerateContent")
-                                )
-                            }
-                        }
-                        val localOptions = remember(appGraph) {
-                            val dir = com.salik.agent.data.localai.LocalModelCatalog.modelsDir(appGraph.app)
-                            com.salik.agent.data.localai.LocalModelCatalog.models.map { spec ->
-                                val f = java.io.File(dir, spec.fileName)
-                                com.salik.agent.feature.settings.ModelOption(
-                                    id = spec.modelKey,
-                                    displayName = spec.displayName,
-                                    subtitle = "${spec.approxSizeMb} MB · ${spec.family}",
-                                    isLocal = true,
-                                    isInstalled = f.exists() && f.length() > 1024L,
-                                    supportsLive = false
-                                )
-                            }
-                        }
-                        com.salik.agent.feature.settings.ModelSelectionScreen(
-                            cloudModels = cloudOptions,
-                            localModels = localOptions,
-                            selectedModelId = prefs.textModel,
-                            onSelectModel = { option ->
-                                shellScope.launch {
-                                    if (option.supportsLive) {
-                                        appGraph.settingsRepository.setLiveModel(option.id)
-                                    } else {
-                                        appGraph.settingsRepository.setTextModel(option.id)
-                                    }
-                                }
-                            },
+                        com.salik.agent.feature.settings.OfflineModelsScreen(
+                            preferences = prefs,
+                            onOpenCloudServices = { navController.navigate(SalikDestination.SERVICES.route) },
                             onBack = safePopBack,
                             language = prefs.language
+                        )
+                    }
+                    composable(SalikDestination.PERSONALITY.route) {
+                        val prefs by appGraph.settingsRepository.preferencesFlow.collectAsStateWithLifecycle(
+                            com.salik.agent.data.model.UserPreferences()
+                        )
+                        com.salik.agent.ui.settings.PersonalityScreen(
+                            preferences = prefs,
+                            onOpenVoiceSettings = {
+                                pendingSettingsCategory = SettingsCategory.VOICE_AUDIO
+                                navController.navigate(SalikDestination.SETTINGS.route)
+                            },
+                            onBack = safePopBack
                         )
                     }
                     composable(SalikDestination.LIVE.route) {
@@ -622,7 +600,7 @@ fun SalikShell(
                     composable(SalikDestination.SERVICES.route) {
                         com.salik.agent.ui.settings.ServicesManagerScreen(
                             onBack = safePopBack,
-                            onOpenModels = { navController.navigate(SalikDestination.SETTINGS.route) }
+                            onOpenModels = { navController.navigate(SalikDestination.MODEL_SELECTION.route) }
                         )
                     }
                     composable(SalikDestination.FINANCE.route) {

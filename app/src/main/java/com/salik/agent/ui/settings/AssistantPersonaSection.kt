@@ -43,7 +43,7 @@ fun AssistantPersonaSection(
     val context = LocalContext.current
     val appGraph = (context.applicationContext as SalikApp).appGraph
     val scope = rememberCoroutineScope()
-    val isUr = preferences.language == AppLanguage.URDU
+    val lang = preferences.language
 
     var nameDraft by remember(preferences.assistantName) { mutableStateOf(preferences.assistantName) }
     var selectedPersona by remember(preferences.persona) { mutableStateOf(preferences.persona) }
@@ -61,17 +61,21 @@ fun AssistantPersonaSection(
                 modifier = Modifier.size(22.dp)
             )
             Text(
-                text = if (isUr) "اسسٹنٹ کا نام اور شخصیت" else "Assistant Name & Persona",
+                text = when (lang) {
+                    AppLanguage.URDU -> "اسسٹنٹ کا نام اور شخصیت"
+                    AppLanguage.HINDI -> "असिस्टेंट का नाम और व्यक्तित्व"
+                    AppLanguage.ENGLISH -> "Assistant Name & Persona"
+                },
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
 
         Text(
-            text = if (isUr) {
-                "یہ نام اور لہجہ چیٹ، ایجنٹ ٹاسکس، اور لائیو آواز میں خودکار طور پر شامل ہوتا ہے۔"
-            } else {
-                "Applied automatically to Chat, Agent tasks, and Live voice instructions."
+            text = when (lang) {
+                AppLanguage.URDU -> "یہ نام اور لہجہ چیٹ، ایجنٹ ٹاسکس، اور لائیو آواز میں خودکار طور پر شامل ہوتا ہے۔"
+                AppLanguage.HINDI -> "यह नाम और लहज़ा चैट, एजेंट टास्क और लाइव वॉइस में अपने-आप लागू होता है।"
+                AppLanguage.ENGLISH -> "Applied automatically to Chat, Agent tasks, and Live voice instructions."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -83,7 +87,15 @@ fun AssistantPersonaSection(
                 nameDraft = it.take(32)
                 savedNotice = false
             },
-            label = { Text(if (isUr) "اسسٹنٹ کا نام" else "Assistant Name") },
+            label = {
+                Text(
+                    when (lang) {
+                        AppLanguage.URDU -> "اسسٹنٹ کا نام"
+                        AppLanguage.HINDI -> "असिस्टेंट का नाम"
+                        AppLanguage.ENGLISH -> "Assistant Name"
+                    }
+                )
+            },
             singleLine = true,
             modifier = Modifier
                 .fillMaxWidth()
@@ -101,7 +113,14 @@ fun AssistantPersonaSection(
                         selectedPersona = persona
                         savedNotice = false
                     },
-                    label = { Text(if (isUr) persona.labelUr else persona.labelEn) },
+                    label = {
+                        Text(
+                            when (lang) {
+                                AppLanguage.URDU -> persona.labelUr
+                                else -> persona.labelEn
+                            }
+                        )
+                    },
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("persona_chip_${persona.storageKey}")
@@ -124,9 +143,11 @@ fun AssistantPersonaSection(
         ) {
             Text(
                 text = when {
-                    savedNotice && isUr -> "محفوظ ہو گیا"
+                    savedNotice && lang == AppLanguage.URDU -> "محفوظ ہو گیا"
+                    savedNotice && lang == AppLanguage.HINDI -> "सहेजा गया"
                     savedNotice -> "Saved"
-                    isUr -> "شخصیت محفوظ کریں"
+                    lang == AppLanguage.URDU -> "شخصیت محفوظ کریں"
+                    lang == AppLanguage.HINDI -> "व्यक्तित्व सहेजें"
                     else -> "Save Persona"
                 }
             )

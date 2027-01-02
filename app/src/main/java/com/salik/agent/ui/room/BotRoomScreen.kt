@@ -293,14 +293,59 @@ fun BotRoomScreen(
                         modifier = Modifier.testTag("room_floating_switch")
                     )
                 }
+                val lang = prefs.language
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                RoomRow("My Personality", personaLabel, onOpenPersonality, "room_row_personality")
+                RoomRow(
+                    title = when (lang) {
+                        AppLanguage.URDU -> "میری شخصیت"
+                        AppLanguage.HINDI -> "मेरा व्यक्तित्व"
+                        AppLanguage.ENGLISH -> "My Personality"
+                    },
+                    value = personaLabel,
+                    onClick = onOpenPersonality,
+                    testTag = "room_row_personality"
+                )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                RoomRow("Voice Output & Live", "Gemini Live", onOpenLive, "room_row_voice_live")
+                RoomRow(
+                    title = when (lang) {
+                        AppLanguage.URDU -> "آواز اور بول چال"
+                        AppLanguage.HINDI -> "आवाज़ और स्पीच"
+                        AppLanguage.ENGLISH -> "Voice & Speech"
+                    },
+                    value = prefs.liveVoiceName,
+                    onClick = onOpenLive,
+                    testTag = "room_row_voice_live"
+                )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                RoomRow("Model Selection", prefs.textModel, onOpenModelSelection, "room_row_model_selection")
+                RoomRow(
+                    title = when (lang) {
+                        AppLanguage.URDU -> "آف لائن ماڈلز"
+                        AppLanguage.HINDI -> "ऑफ़लाइन मॉडल"
+                        AppLanguage.ENGLISH -> "Offline Models"
+                    },
+                    value = if (prefs.textModel.startsWith("local:")) {
+                        prefs.textModel.removePrefix("local:")
+                    } else {
+                        when (lang) {
+                            AppLanguage.URDU -> "ڈاؤن لوڈ / منظم"
+                            AppLanguage.HINDI -> "डाउनलोड / प्रबंधन"
+                            AppLanguage.ENGLISH -> "Download"
+                        }
+                    },
+                    onClick = onOpenModelSelection,
+                    testTag = "room_row_model_selection"
+                )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                RoomRow("AI Services & Keys", "18 providers", onOpenServices, "room_row_ai_services")
+                RoomRow(
+                    title = when (lang) {
+                        AppLanguage.URDU -> "AI سروسز اور ماڈلز"
+                        AppLanguage.HINDI -> "AI सेवाएँ और मॉडल"
+                        AppLanguage.ENGLISH -> "AI Services & Models"
+                    },
+                    value = "18 providers",
+                    onClick = onOpenServices,
+                    testTag = "room_row_ai_services"
+                )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 RoomRow("Tool Management", "${appGraph.toolRegistry.listAll().size} tools", onOpenTools, "room_row_tools")
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

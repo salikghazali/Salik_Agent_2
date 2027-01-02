@@ -146,9 +146,11 @@ fun ServicesManagerScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "AI Services",
+                        text = "AI Services & Models",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "${servicesState.services.count { it.isVerified }} verified · ${ServicesCatalog.allProviders.size} providers",
@@ -159,9 +161,11 @@ fun ServicesManagerScreen(
                 OutlinedButton(
                     onClick = onOpenModels,
                     shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.heightIn(min = 48.dp)
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("services_open_offline_button")
                 ) {
-                    Text("Models", maxLines = 1, softWrap = false)
+                    Text("Offline", maxLines = 1, softWrap = false)
                 }
             }
 
@@ -653,35 +657,52 @@ private fun CollapsibleServiceCard(
                 }
 
                 if (spec.protocol != ServiceProtocol.LOCAL_OFFLINE) {
+                    Text(
+                        text = "Cloud Model",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     OutlinedTextField(
                         value = modelDraft,
                         onValueChange = { modelDraft = it },
-                        label = { Text("Model ID") },
+                        label = { Text("Selected Model ID") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("service_model_input_${spec.id}")
                     )
-                }
-
-                if (entry.availableModels.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(entry.availableModels.take(12)) { modelId ->
-                            val selected = modelDraft == modelId
-                            Surface(
-                                onClick = { modelDraft = modelId },
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (selected) glass.ctaFill else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.heightIn(min = 38.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    contentAlignment = Alignment.Center
+                    val quickModels = remember(entry.availableModels, spec.protocol, spec.defaultModelId) {
+                        when {
+                            entry.availableModels.isNotEmpty() -> entry.availableModels.take(16)
+                            spec.protocol == ServiceProtocol.GEMINI_NATIVE ->
+                                com.salik.agent.data.remote.ModelFilter.VERIFIED_GEMINI_TEXT_MODELS
+                            spec.defaultModelId.isNotBlank() -> listOf(spec.defaultModelId)
+                            else -> emptyList()
+                        }
+                    }
+                    if (quickModels.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(quickModels) { modelId ->
+                                val selected = modelDraft == modelId
+                                Surface(
+                                    onClick = { modelDraft = modelId },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (selected) glass.ctaFill else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("service_model_chip_${spec.id}_$modelId")
                                 ) {
-                                    Text(
-                                        text = modelId,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (selected) glass.ctaContent else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1
-                                    )
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = modelId,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (selected) glass.ctaContent else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
                             }
                         }

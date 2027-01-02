@@ -37,11 +37,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
-import androidx.compose.material.icons.outlined.BluetoothAudio
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.Hearing
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -53,7 +50,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -175,9 +171,6 @@ fun LiveScreen(
             add(Manifest.permission.RECORD_AUDIO)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                add(Manifest.permission.BLUETOOTH_CONNECT)
             }
         }.toTypedArray()
     }
@@ -635,22 +628,6 @@ fun LiveScreen(
                         )
                     }
 
-                    // Live mic level bar
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = strings.liveMicLevelLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        LinearProgressIndicator(
-                            progress = { if (session.muted || !isActive) 0f else session.micLevel },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(8.dp)
-                                .clip(RoundedCornerShape(50))
-                        )
-                    }
-
                     // Primary controls — NEVER bounce back when key/mic is missing
                     if (!state.hasActiveGeminiKey) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -780,55 +757,6 @@ fun LiveScreen(
                         }
                     }
 
-                    // Audio route selector (equal width at 360dp, zero clipping)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(
-                            Triple(AudioRouteMode.SPEAKER, strings.liveSpeakerLabel, Icons.AutoMirrored.Outlined.VolumeUp to "live_route_speaker"),
-                            Triple(AudioRouteMode.BLUETOOTH, strings.liveBluetoothLabel, Icons.Outlined.BluetoothAudio to "live_route_bluetooth"),
-                            Triple(AudioRouteMode.EARPIECE, strings.liveEarpieceLabel, Icons.Outlined.Hearing to "live_route_earpiece")
-                        ).forEach { (mode, label, iconAndTag) ->
-                            val selected = session.audioRoute == mode
-                            Surface(
-                                onClick = { viewModel.setAudioRoute(mode) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                                },
-                                border = if (selected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag(iconAndTag.second)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = iconAndTag.first,
-                                        contentDescription = null,
-                                        tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     // Speech Language selector pill row (Auto / اردو / हिन्दी / EN)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -870,15 +798,10 @@ fun LiveScreen(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    if (isActive) {
                         FilterChip(
                             selected = session.screenSharing,
                             onClick = { launchScreenShare() },
-                            enabled = isActive,
                             label = {
                                 val srcSuffix = if (session.screenSharing && session.screenVisionSource.isNotBlank()) {
                                     " (${session.screenVisionSource})"
@@ -891,24 +814,10 @@ fun LiveScreen(
                                 )
                             },
                             modifier = Modifier
-                                .weight(1f)
+                                .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .testTag("live_screen_share_toggle")
                         )
-                        TextButton(
-                            onClick = onOpenSettings,
-                            contentPadding = PaddingValues(horizontal = 10.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("live_adjust_timeout_button")
-                        ) {
-                            Text(
-                                text = strings.liveActionAdjustTimeout,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
                 }
             }
